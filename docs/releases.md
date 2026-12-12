@@ -36,7 +36,7 @@ sh tests/mac-release.sh
 
 ## Mac mini 的现有家庭服务
 
-工具针对已按本项目 Compose 部署的 `~/Zaiting/src`，需要原有的 `.env`、`zaiting:home`、`zaiting_private` 和已启用播放的家庭模式。首次安装仍按 [README](../README.md#家庭部署) 操作。使用 Node、Git、Go、tar 和系统 OpenSSH。SSH 别名和认证由本机管理，首次连接先确认主机指纹。示例中的 `home-mac` 替换为已配置的 SSH 别名或 `用户名@地址`，也可以用本机的 `ZAITING_SSH` 环境变量。
+工具针对已按本项目 Compose 部署的 `~/Zaiting/src`，需要原有的 `.env`、`zaiting:home`、`zaiting_private` 和已启用播放的家庭模式。首次安装请按[家庭部署指南](setup.md)操作。使用 Node、Git、Go、tar 和系统 OpenSSH。SSH 别名和认证由本机管理，首次连接先确认主机指纹。示例中的 `home-mac` 替换为已配置的 SSH 别名或 `用户名@地址`，也可以用本机的 `ZAITING_SSH` 环境变量。
 
 | 命令 | 对服务的影响 |
 | --- | --- |
