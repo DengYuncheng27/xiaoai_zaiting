@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"zaiting/internal/names"
 	"zaiting/internal/online"
 )
@@ -41,21 +42,45 @@ func Sample(i int) Song {
 	return Song{ID: strconv.Itoa(i + 1), Title: v[0], Artist: v[1], Album: v[2], DurationMS: int64(t * 1000), Cover: "/art/" + strconv.Itoa(i%8) + ".svg"}
 }
 func (Demo) Browse(ctx context.Context, member, source, query string) (Collection, error) {
-	type shelf struct {
-		id, name string
-		ids      []int
+	c, err := NewDemoLibrary().Browse(ctx, member, source, query)
+	for i := range c.Lists {
+		c.Lists[i].Editable = false
 	}
-	groups := []shelf{
+	return c, err
+}
+
+// DemoLibrary keeps edits in one demo instance, shared by its rooms and browsers.
+type DemoLibrary struct {
+	mu     sync.Mutex
+	groups []demoShelf
+}
+
+type demoShelf struct {
+	id, name string
+	ids      []int
+}
+
+func NewDemoLibrary() *DemoLibrary {
+	return &DemoLibrary{groups: []demoShelf{
 		{"daily", "每日推荐", []int{3, 4, 6, 7, 8, 9, 13, 15, 11, 2, 0, 1}},
 		{"liked", "我喜欢的音乐", []int{0, 2, 1, 5, 8, 3, 10, 15, 6}},
 		{"100", "傍晚的散步", []int{4, 13, 3, 12, 11, 7, 15}},
 		{"101", "厨房里的小音乐会", []int{5, 6, 19, 16, 18, 0, 3, 4}},
 		{"102", "客厅的黑胶唱片", []int{7, 9, 10, 12, 14, 17}},
-	}
+	}}
+}
+
+func (d *DemoLibrary) Browse(ctx context.Context, member, source, query string) (Collection, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	c := Collection{Name: "搜索结果"}
-	for _, g := range groups {
+	for _, g := range d.groups {
 		if source == "lists" && g.id != "daily" {
-			c.Lists = append(c.Lists, List{ID: g.id, Name: g.name, Count: len(g.ids), Liked: g.id == "liked", Mine: true, Cover: Sample(g.ids[0]).Cover})
+			l := List{ID: g.id, Name: g.name, Count: len(g.ids), Liked: g.id == "liked", Mine: true, Editable: g.id != "liked"}
+			if len(g.ids) > 0 {
+				l.Cover = Sample(g.ids[0]).Cover
+			}
+			c.Lists = append(c.Lists, l)
 			c.Name = "我的歌单"
 		}
 		if (source == g.id && (source == "daily" || source == "liked")) || (source == "playlist" && g.id == query) || (source == "named" && g.name == query) {
@@ -95,4 +120,59 @@ func (Demo) Browse(ctx context.Context, member, source, query string) (Collectio
 		return c, online.ErrEmpty
 	}
 	return c, nil
+}
+
+func (d *DemoLibrary) SongLiked(ctx context.Context, songID string) (bool, error) {
+	return d.membership(ctx, songID, "liked", nil)
+}
+
+func (d *DemoLibrary) SetSongLiked(ctx context.Context, songID string, liked bool) error {
+	_, err := d.membership(ctx, songID, "liked", &liked)
+	return err
+}
+
+func (d *DemoLibrary) SongInPlaylist(ctx context.Context, songID, listID string) (bool, error) {
+	if listID == "liked" {
+		return false, ErrID
+	}
+	return d.membership(ctx, songID, listID, nil)
+}
+
+func (d *DemoLibrary) AddToPlaylist(ctx context.Context, songID, listID string) error {
+	if listID == "liked" {
+		return ErrID
+	}
+	add := true
+	_, err := d.membership(ctx, songID, listID, &add)
+	return err
+}
+
+// A nil target only reads membership. Samples are indexed from zero, songs from one.
+func (d *DemoLibrary) membership(ctx context.Context, songID, listID string, target *bool) (bool, error) {
+	id, err := strconv.Atoi(songID)
+	if err != nil || id < 1 || id > len(samples) || strconv.Itoa(id) != songID || listID == "daily" {
+		return false, ErrID
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	for i := range d.groups {
+		g := &d.groups[i]
+		if g.id != listID {
+			continue
+		}
+		at := slices.Index(g.ids, id-1)
+		if target == nil || *target == (at >= 0) {
+			return at >= 0, nil
+		}
+		if *target {
+			g.ids = slices.Insert(g.ids, 0, id-1)
+		} else {
+			g.ids = slices.Delete(g.ids, at, at+1)
+		}
+		return *target, nil
+	}
+	return false, ErrID
 }

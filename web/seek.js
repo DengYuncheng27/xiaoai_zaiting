@@ -52,7 +52,7 @@ export function scrubber(root,getRoom,preview,send,paint){
  document.body.append(hint)
  let edit=null
  let hover=null
- const slider=el=>el.matches?.('#progress,#reading-progress')&&!el.disabled
+ const slider=el=>el.matches?.('#progress')&&!el.disabled
  const same=(r,s)=>r?.id===s.id&&r.player.current.song.id===s.song&&r.player.revision===s.revision
  function hide(){hover=null;hint.hidden=true}
  function cancel(){
@@ -99,7 +99,7 @@ export function scrubber(root,getRoom,preview,send,paint){
   show(e.target,Math.round(fraction*Number(e.target.max)))
  })
  root.addEventListener('pointerout',e=>{if(e.target===hover&&!edit)hide()})
- rangeEvents(root,'#progress,#reading-progress',{
+ rangeEvents(root,'#progress',{
   begin(input){cancel();begin(input)},
   preview:slide,commit,
   cancel(){cancel();paint()}

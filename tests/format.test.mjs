@@ -14,9 +14,16 @@ test('single point requests can have a daily continuation',()=>{
  assert.equal(canSkip({...idle,dailyAfter:false}),false)
  assert.equal(canSkip({...idle,next:2}),true)
 })
-test('pending is not reported as playing',()=>{
- assert.equal(playbackText(idle),'等待点歌')
- assert.equal(playbackText({...idle,playing:true},'seek'),'正在跳转')
+test('only show playback notices that add to the transport controls',()=>{
+ assert.equal(playbackText(idle),'')
+ assert.equal(playbackText({...idle,current:{song:{id:1}}}),'')
+ const playing={...idle,playing:true}
+ assert.equal(playbackText(playing),'')
+ assert.equal(playbackText(playing,'volume'),'')
+ assert.equal(playbackText(playing,'seek'),'正在跳转')
+ assert.equal(playbackText({...playing,finish:true}),'播完这首就停')
+ assert.equal(playbackText({...playing,finish:true,buffering:true}),'缓冲中')
+ assert.equal(playbackText({...idle,ended:true}),'播放结束')
 })
 test('voice label reports speaker takeover separately',()=>{
  assert.equal(voiceLabel({output:'windows'}),'Windows · 有线音响')

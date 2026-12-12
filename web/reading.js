@@ -1,233 +1,342 @@
-import {$,app,api,esc,sheet,clearToast} from './ui.js'
+import {$,api,esc,sheet,toast} from './ui.js'
 import {pushLayer} from './layers.js'
 import {icon} from './icons.js'
-import {canSkip,time} from './format.js'
-import {modePicker,syncMode} from './modes.js'
-import {lineAt,linesFor} from './lrc.js'
+import {time} from './format.js'
+import {lineAt,linesFor,communityLines} from './lrc.js'
+import {wordView,canRender} from './word-view.js'
+import {SungLine,restAt,restDots,lightDots} from './singing.js'
 
-const action=(key,name,glyph,n=21)=>'<button data-do="'+key+'" aria-label="'+name+'" title="'+name+'">'+icon(glyph,n)+'</button>'
 const stub=(text,retry=false)=>'<div class="read-message">'+icon('note',27)+'<span>'+esc(text)+'</span>'+(retry?'<button data-read="retry">重新加载</button>':'')+'</div>'
 const prefs={
  get(k,def=''){try{return localStorage.getItem('zaiting:'+k)??def}catch{return def}},
  set(k,v){try{localStorage.setItem('zaiting:'+k,String(v))}catch{}}
 }
-
-function template(){
- return '<div class="read-bg" aria-hidden="true"></div><div class="read-shell">'+
-  '<header class="read-header"><button id="read-back" title="收起歌曲详情" aria-label="收起歌曲详情">'+icon('down',24)+'</button>'+
-  '<div class="read-tabs" role="group" aria-label="歌曲详情"><button data-read="lyrics">歌词</button><button data-read="comments">评论</button></div>'+
-  '<div class="read-device"></div></header>'+
-  '<div class="read-main"><section class="read-album"><div class="read-art"></div><div class="read-meta"><h2></h2><p></p></div></section>'+
-  '<section id="read-content"></section></div>'+
-  '<footer class="read-player"><div class="read-time"><time></time><input type="range" id="reading-progress" min="0" step="1" aria-label="播放进度"><time></time></div>'+
-  '<div class="read-controls">'+modePicker()+'<div class="read-middle">'+action('previous','上一首','previous',28)+action('toggle','播放','play',25)+action('next','下一首','next',28)+'</div>'+
-  '<div class="read-side">'+action('volume','音量','volume')+action('queue','播放队列','queue',23)+'</div></div>'+
-  '<button id="read-problem" data-do="diagnostics" hidden></button></footer></div>'
+const bounded=ms=>Math.min(10000,Math.max(-10000,Number(ms)||0))
+const offsetLabel=ms=>(ms>0?'提前 ':ms<0?'延后 ':'')+(Math.abs(ms)/1000).toFixed(1)+' 秒'
+function timeRow(speaker=false){
+ const label=speaker?'这台音箱':'这首歌',prefix=speaker?'speaker-':'',step=speaker?'0.1':'0.2'
+ return '<div class="time-row" role="group" aria-label="'+label+'的歌词时间"><span>'+label+'</span><div>'+
+  '<button data-read="'+prefix+'earlier" aria-label="'+label+'的歌词提前 '+step+' 秒" title="提前 '+step+' 秒">提前</button>'+
+  '<button class="reset-offset" data-read="'+prefix+'reset" title="重置'+label+'的歌词时间"></button>'+
+  '<button data-read="'+prefix+'later" aria-label="'+label+'的歌词延后 '+step+' 秒" title="延后 '+step+' 秒">延后</button></div></div>'
 }
 
-let reader
-export function showReader(tab,room,send,demo){
- if(reader||!room.player.current.song.id)return
- clearToast()
- reader=new SongReader(tab,room,send,demo)
- reader.exit=pushLayer(()=>reader.close())
-}
-export function syncReader(room,waiting,online,dragging){
- if(!reader)return
- if(room.id!==reader.room.id||!room.player.current.song.id){reader.exit();return}
- reader.update(room,waiting,online,dragging)
-}
-export function readTime(ms){reader?.position(ms)}
-export function closeReader(){reader?.exit()}
-document.addEventListener('keydown',e=>{
- if(reader&&!sheet.open&&e.key==='Escape'){e.preventDefault();reader.exit()}
-})
-
-// A rotating square's bounding box grows as it turns. Use the record centre
-// and the printed label's actual size so the two directions line up.
-function recordBox(){
- const record=$('.record')?.getBoundingClientRect(),label=$('.label')
- if(!record||!label)return
- const width=label.offsetWidth
- return {width,left:record.left+(record.width-width)/2,top:record.top+(record.height-width)/2}
-}
-function moveCover(el,from,radius,duration){
- if(!el||!from?.width||from.top+from.width<=0||from.top>=innerHeight||matchMedia('(prefers-reduced-motion: reduce)').matches)return
- const to=el.getBoundingClientRect()
- if(!to.width||to.bottom<=0||to.top>=innerHeight)return
- const dx=from.left+from.width/2-to.left-to.width/2
- const dy=from.top+from.width/2-to.top-to.height/2
- el.animate([{transform:'translate('+dx+'px,'+dy+'px) scale('+from.width/to.width+')',borderRadius:radius},
-  {transform:'none',borderRadius:getComputedStyle(el).borderRadius}],{duration,easing:'cubic-bezier(.2,.72,.18,1)'})
-}
-
-class SongReader{
- constructor(tab,room,send,demo){
-  this.room=room
-  this.tab=tab
-  this.demo=demo
+// One player owns the clock and transport. Only the words beside the
+// record change when opening comments. Their scroll areas stay independent.
+export class SongPanel{
+ constructor(send){
   this.send=send
+  this.el=$('#hero')
   this.sort='hot'
-  this.focus=document.activeElement
-  this.scroll=window.scrollY
-  const el=this.el=document.createElement('section')
-  el.id='reader'
-  el.setAttribute('aria-label','歌曲详情')
-  el.innerHTML=template()
-  this.content=$('#read-content',el)
-  const origin=recordBox()
-  $('.page').hidden=true
-  app.append(el)
-  el.addEventListener('click',e=>this.click(e))
-  $('#read-back',el).onclick=()=>this.exit()
-  this.onResize=()=>this.follow(false)
-  window.addEventListener('resize',this.onResize)
-  this.update(room,'',true,false)
-  moveCover($('.read-art',el),origin,'50%',360)
-  $('#read-back',el).focus({preventScroll:true})
+  this.calm=matchMedia('(prefers-reduced-motion: reduce)')
+  this.calm.addEventListener('change',()=>{
+   this.mountView()
+   this.position(this.ms)
+   this.follow(false)
+  })
+  document.addEventListener('visibilitychange',()=>this.position(this.ms))
+  this.resize=new ResizeObserver(()=>{
+   if(this.leaveTools&&!this.el.hidden&&!this.trigger.offsetWidth)this.closeTools()
+   if(this.manual&&this.lyricBox&&!this.lyricBox.clientHeight)this.resume(false)
+   this.viewer?.layout()
+   this.position(this.ms)
+   this.follow(false)
+  })
+  this.el.addEventListener('input',e=>{
+   if(this.manual&&e.target.id==='progress')this.resume(false)
+  })
+  this.el.addEventListener('click',e=>this.click(e))
+  document.addEventListener('fullscreenchange',()=>this.screenChange())
+  document.addEventListener('pointerdown',e=>{
+   if(!e.target.closest('.lyric-options,.type-btn'))this.closeTools()
+  })
+  document.addEventListener('keydown',e=>{
+   if(e.key!=='Escape'||e.defaultPrevented||sheet.open||this.el.hidden||e.isComposing||$('.choice-menu'))return
+   if(this.closeTools())this.trigger?.focus({preventScroll:true})
+   else if(this.exit)this.exit()
+   else return
+   e.preventDefault()
+  })
  }
- close(){
-  const art=$('.read-art',this.el)
-  const from=art.getBoundingClientRect(),radius=getComputedStyle(art).borderRadius
-  clearToast()
-  this.cancel()
-  window.removeEventListener('resize',this.onResize)
-  this.el.remove()
-  $('.page').hidden=false
-  window.scrollTo(0,this.scroll)
-  if(!sheet.open&&this.room.player.current.song.id===this.song.id)moveCover($('.label'),from,radius,280)
-  const focus=this.focus?.isConnected?this.focus:$('.cover-zoom')||$('.go')
-  focus?.focus({preventScroll:true})
-  reader=null
+ screenChange(){
+  const screen=$('[data-read=fullscreen]',this.el)
+  if(!screen)return
+  const full=!!document.fullscreenElement
+  screen.hidden=!document.fullscreenEnabled
+  screen.setAttribute('aria-label',screen.title=full?'退出全屏':'全屏')
+  screen.innerHTML='<span>'+screen.title+'</span>'+icon(full?'contract':'expand',17)
  }
- cancel(){
-  this.request?.abort()
+ closeTools(){
+  if(this.leaveTools){this.leaveTools();return true}
+  return this.closeTiming()
+ }
+ closeTiming(){
+  const pop=$('.time-adjust:not([hidden])',this.el)
+  if(!pop)return false
+  pop.hidden=true
+  $('[data-read=timing]',this.el).setAttribute('aria-expanded','false')
+  return true
+ }
+ reset(){
+  this.viewer?.close()
+  this.viewer=this.pendingScore=null
+  this.leaveTools?.()
+  this.lyricRequest?.abort()
+  this.commentRequest?.abort()
+  this.resize.disconnect()
   clearTimeout(this.resumeTimer)
   this.manual=false
-  this.lines=null
-  this.lyricBox=null
-  this.active=-1
+  this.cue=null
+  this.lines=this.lyricBox=this.root=null
+  this.active=this.upcoming=-1
+  this.ink=this.dots=this.trigger=null
+  this.commentsCache=new Map()
+  this.showingComments=null
+  this.lyricData=new Map()
  }
- update(room,waiting,online,dragging){
+ mountView(){
+  this.viewer?.close()
+  this.viewer=null
+  if(!this.lyricBox||!this.lines||this.calm.matches||!canRender(this.lines))return
+  this.viewer=wordView(this.lyricBox,this.lines,{
+   choose:i=>this.lyricBox.children[i]?.closest('button')?.click(),
+   preview:i=>{
+    if(this.manual&&this.lyricBox.matches('.has-view:not(:focus-within)'))this.previewLine(this.lyricBox.children[i])
+   },
+   browse:()=>this.browse(),dismiss:()=>this.closeTools()
+  })
+ }
+ update(room,demo){
   this.room=room
-  const p=room.player
-  const song=p.current.song
-  const el=this.el
-  const changed=this.song?.id!==song.id
-  this.song=song
-  if(changed){
-   const src=esc(song.cover||'/art/3.svg')
-   $('.read-art',el).innerHTML='<img alt="" src="'+src+'">'
-   $('.read-bg',el).innerHTML='<img alt="" src="'+src+'">'
-   const name=$('.read-meta h2',el)
-   name.textContent=name.title=song.title
-   const by=$('.read-meta p',el)
-   by.textContent=by.title=[song.artist,song.album].filter(Boolean).join(' · ')
-   this.match=false
-   this.commentsCache=new Map()
-   this.showingComments=null
-   this.lyricData=new Map()
-   this.key='offset:'+room.id+':'+song.id
-   this.offset=Number(prefs.get(this.key,0))||0
-   this.renderPage()
+  const root=$('#lyrics',this.el)
+  if(root===this.root){
+   if(this.manual)this.cue.disabled=$('#progress',this.el).disabled
+   return
   }
-  const busy=!!(waiting||p.busy)
-  const disabled=!online||busy
-  const btn=k=>$('[data-do="'+k+'"]',el)
-  const device=$('.read-device',el)
-  if(changed)device.innerHTML=icon(room.local?'device':'speaker',16)+'<span class="one-line">'+esc(room.name)+'</span>'
-  const toggle=btn('toggle')
-  const title=p.playing?'暂停':p.ended?'重新播放':'播放'
-  const changing=busy&&!['volume','mode','finish','remove','enqueue'].includes(waiting||p.busy)
-  const glyph=changing?'waiting':p.playing?'pause':'play'
-  if(toggle.dataset.glyph!==glyph){
-   toggle.innerHTML=changing?'<span class="spin"></span>':icon(glyph,25)
-   toggle.dataset.glyph=glyph
+  this.reset()
+  if(!root){
+   this.exit?.()
+   return
   }
-  toggle.title=title
-  toggle.setAttribute('aria-label',title)
-  toggle.disabled=busy||!online&&!(room.local&&p.playing)
-  btn('previous').disabled=disabled||!p.hasPrevious
-  btn('next').disabled=disabled||!canSkip(p)
-  btn('volume').disabled=busy||!room.local&&!online
-  syncMode($('.mode-picker',el),p.mode,disabled)
-  const input=$('#reading-progress',el)
-  input.max=Math.max(0,(song.duration||0)-1)
-  input.disabled=busy||!song.duration||!online&&!room.local
-  $('.read-time time:last-child',el).textContent=time(song.duration)
-  const error=$('#read-problem',el)
-  error.hidden=!p.problem&&online
-  error.textContent=p.problem?p.problem+' · 查看过程':!online?'连接中断，正在重连':''
-  if(!dragging||changed)this.position(p.position)
+  this.demo=demo
+  this.root=root
+  this.content=$('#comments',this.el)
+  this.song=room.player.current.song
+  this.ms=room.player.position
+  this.match=false
+  this.key='offset:'+room.id+':'+this.song.id
+  this.songOffset=bounded(prefs.get(this.key))
+  // Group audio follows the sender's clock. Never inherit a member's delay.
+  this.speakerKey=room.local||room.members?'':'lyrics:output:'+room.id
+  this.speakerOffset=this.speakerKey?bounded(prefs.get(this.speakerKey)):0
+  this.showTab()
+  this.lyrics()
  }
+ toggleComments(openOnly=false){
+  if(!this.root)return
+  if(this.exit){
+   if(!openOnly)this.exit()
+   return
+  }
+  this.closeTools()
+  this.exit=pushLayer(()=>{
+   this.exit=null
+   this.showTab()
+   if(!this.el.hidden&&!sheet.open)$('.comments-btn',this.el)?.focus({preventScroll:true})
+  })
+  this.showTab()
+  $('[data-read="'+this.sort+'"]',this.content)?.focus({preventScroll:true})
+ }
+ showTab(){
+  const comments=!!this.exit
+  this.el.classList.toggle('discussing',comments)
+  if(!this.root)return
+  const button=$('.comments-btn',this.el)
+  button.innerHTML=icon(comments?'lyrics':'comment',21)+'<span>'+(comments?'歌词':'评论')+'</span>'
+  button.setAttribute('aria-label',button.title=comments?'返回歌词':'查看评论')
+  button.setAttribute('aria-controls','read-content')
+  this.root.hidden=comments
+  this.content.hidden=!comments
+  this.position(this.ms)
+  if(comments){
+   if(!this.showingComments)this.comments()
+  }else{
+   this.resume(false)
+  }
+ }
+ get offset(){return this.songOffset+this.speakerOffset}
  position(ms){
+  const jump=Math.abs(this.ms-ms)>950
   this.ms=ms
-  const input=$('#reading-progress',this.el)
-  input.value=Math.min(+input.max,ms)
-  input.style.setProperty('--progress',Math.min(100,100*ms/(Number(input.max)+1))+'%')
-  input.setAttribute('aria-valuetext',time(ms))
-  $('.read-time time:first-child',this.el).textContent=(this.room.player.estimated?'≈ ':'')+time(ms)
-  if(!this.lines)return
-  const i=lineAt(this.lines,ms+this.offset)
-  if(this.active===i)return
-  this.lyricBox.children[this.active]?.removeAttribute('aria-current')
-  this.active=i
-  this.lyricBox.children[i]?.setAttribute('aria-current','true')
-  this.follow(true)
+  if(this.pendingScore)this.upgradeLyrics()
+  if(this.lines?.[0]?.at==null)return
+  const t=ms+this.offset
+  const visible=!this.el.classList.contains('vinyl')&&!this.root.hidden&&!this.el.hidden&&!document.hidden
+  this.viewer?.clock(t,visible&&!sheet.open&&this.el.classList.contains('playing'),jump)
+  if(!visible)return
+  const i=lineAt(this.lines,t),gap=restAt(this.lines,i,t)
+  const current=gap?-1:i,upcoming=gap?.index??-1
+  if(current!==this.active||upcoming!==this.upcoming){
+   const rows=this.lyricBox.children
+   rows[this.active]?.removeAttribute('aria-current')
+   this.ink?.clear()
+   this.dots?.remove()
+   this.ink=this.dots=null
+   this.active=current
+   this.upcoming=upcoming
+   if(gap){
+    this.dots=restDots()
+    rows[upcoming].prepend(this.dots)
+   }else if(i>=0){
+    const row=rows[i]
+    row.setAttribute('aria-current','true')
+    const until=this.lines[i+1]?.at??(this.song.duration||Infinity)
+    if(this.lines[i].words)this.ink=new SungLine($('.verse',row),this.lines[i],until)
+   }
+   this.follow(!jump)
+  }
+  if(gap)lightDots(this.dots,gap.progress,this.calm.matches)
+  else this.ink?.update(t,this.calm.matches)
  }
  follow(smooth){
-  if(!this.lyricBox||this.manual||this.lines[0]?.at==null)return
-  const box=this.lyricBox,node=box.children[Math.max(0,this.active)]
-  if(!node)return
+  if(!this.lyricBox||this.root.hidden||this.el.hidden||this.el.classList.contains('vinyl')||this.manual||this.lines[0]?.at==null)return
+  const box=this.lyricBox,node=box.children[Math.max(0,this.active,this.upcoming)]
+  if(node)this.center(node,smooth)
+ }
+ center(node,smooth){
+  const box=this.lyricBox
   const top=node.offsetTop+node.offsetHeight/2-box.clientHeight*.45
-  box.scrollTo({top,behavior:smooth&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'instant'})
+  box.scrollTo({top,behavior:smooth&&!this.calm.matches?'smooth':'instant'})
+ }
+ // One Tab stop for a whole song, even if it has hundreds of timestamps.
+ // Arrow keys browse without seeking. Only activate a line on click or Enter.
+ browseKey(e){
+  if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return
+  const box=this.lyricBox
+  if(e.key==='PageDown'||e.key==='PageUp'){this.browse();return}
+  if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return
+  const options=box.querySelectorAll('button[data-line]')
+  if(!options.length)return
+  const at=Number(e.target.dataset.line??Math.max(this.active,this.upcoming))
+  const i=e.key==='Home'?0:e.key==='End'?options.length-1:at+(e.key==='ArrowUp'?-1:1)
+  const target=options[Math.min(options.length-1,Math.max(0,i))]
+  e.preventDefault()
+  this.browse()
+  target.focus({preventScroll:true})
+  this.center(target,false)
+  this.previewLine(target)
  }
  browse(){
   if(!this.lyricBox||this.lines[0]?.at==null)return
   this.manual=true
-  $('[data-read=follow]',this.el).hidden=false
+  this.cue.parentElement.hidden=false
   clearTimeout(this.resumeTimer)
   this.resumeTimer=setTimeout(()=>this.resume(),6000)
  }
- resume(){
+ // The line intersecting the same 45% anchor as follow() can have any
+ // height (translations, wrapped lines). Never estimate from row count.
+ previewScroll(){
+  if(!this.manual||!this.lyricBox.clientHeight)return
+  this.browse() // Inertial scrolling extends the reading window.
+  const box=this.lyricBox,rows=box.children,y=box.scrollTop+box.clientHeight*.45
+  let lo=0,hi=rows.length-1
+  while(lo<hi){
+   const mid=(lo+hi+1)>>>1
+   if(rows[mid].offsetTop<=y)lo=mid
+   else hi=mid-1
+  }
+  this.previewLine(rows[lo])
+ }
+ lineTime(ms){
+  // An output offset belongs to the display clock and must not trim a syllable.
+  return Math.min(this.song.duration-1,Math.max(0,ms-this.songOffset))
+ }
+ previewLine(row){
+  const i=row?.dataset.line
+  const cue=this.cue
+  if(cue.dataset.index===i)return
+  this.lyricBox.children[cue.dataset.index]?.classList.remove('cue-line')
+  delete cue.dataset.index
+  cue.hidden=i===undefined
+  if(cue.hidden)return
+  row.classList.add('cue-line')
+  cue.dataset.index=i
+  cue.disabled=$('#progress',this.el).disabled
+  const label=time(this.lineTime(this.lines[i].at))
+  $('time',cue).textContent=label
+  cue.setAttribute('aria-label','从 '+label+' 播放，'+this.lines[i].text)
+ }
+ resume(smooth=true){
   if(!this.lyricBox)return
   clearTimeout(this.resumeTimer)
+  if(this.manual)this.viewer?.follow()
   this.manual=false
-  $('[data-read=follow]',this.el).hidden=true
-  this.follow(true)
+  this.previewLine(null)
+  this.cue.parentElement.hidden=true
+  this.upgradeLyrics()
+  this.follow(smooth)
  }
  async click(e){
   const b=e.target.closest('button')
   if(!b||b.disabled||!this.el.isConnected)return
   const kind=b.dataset.read
-  if(b.dataset.line!==undefined&&this.lines){
-   const ms=this.lines[+b.dataset.line]?.at
+  if((kind==='cue'||b.dataset.line!==undefined)&&this.lines){
+   const ms=this.lines[kind==='cue'?b.dataset.index:b.dataset.line]?.at
    const p=this.room.player
-   if(ms==null||$('#reading-progress',this.el).disabled||ms>=this.song.duration)return
+   if(ms==null||$('#progress',this.el).disabled||ms>=this.song.duration||!this.root.contains(b))return
+   const dest=this.lineTime(ms)
    this.resume()
-   const dest=Math.min(this.song.duration-1,Math.max(0,ms-this.offset))
    await this.send({kind:'seek',value:dest,revision:p.revision})
    return
   }
   switch(kind){
-   case 'lyrics':case 'comments':
-    if(this.tab!==kind){this.tab=kind;this.renderPage()}
+   case 'fullscreen':
+    try{
+     if(document.fullscreenElement)await document.exitFullscreen()
+     else await document.documentElement.requestFullscreen()
+     this.closeTools()
+    }catch{toast('当前浏览器无法切换全屏')}
     break
+   case 'lyrics':this.exit?.();break
    case 'hot':case 'new':
-    if(this.sort!==kind){this.sort=kind;this.renderPage()}
+    if(this.sort!==kind){
+     this.commentRequest?.abort()
+     if(!this.loadingComments)this.commentsCache.set(this.sort,{
+      nodes:[...this.content.children],offset:$('.comment-scroll',this.content).scrollTop,seen:this.seen,
+     })
+     this.sort=kind
+     this.comments()
+     $('[data-read="'+kind+'"]',this.content).focus({preventScroll:true})
+    }
     break
    case 'match':case 'original':
     this.match=kind==='match'
-    this.renderPage();break
-   case 'retry':this.renderPage();break
+    this.lyrics();break
+   case 'retry':this.lyrics();break
    case 'more':this.commentPage(+b.dataset.offset);break
    case 'follow':this.resume();break
    case 'size':
-    prefs.set('lyrics:size',((Number(prefs.get('lyrics:size'))||0)+1)%3)
+    prefs.set('lyrics:size',b.dataset.size)
     this.lyricOptions();break
    case 'translate':
     prefs.set('lyrics:translation',prefs.get('lyrics:translation')==='off'?'on':'off')
     this.lyricOptions();break
+   case 'community':
+    prefs.set('lyrics:community',prefs.get('lyrics:community')==='off'?'on':'off')
+    this.lyrics();break
+   case 'tools':
+    if(this.leaveTools)this.leaveTools()
+    else{
+     b.setAttribute('aria-expanded','true')
+     this.leaveTools=pushLayer(()=>{
+      this.leaveTools=null
+      b.setAttribute('aria-expanded','false')
+      this.closeTiming()
+      queueMicrotask(()=>this.upgradeLyrics())
+     })
+     if(!e.detail)$('[data-read=size][aria-pressed=true]',this.root).focus({preventScroll:true})
+    }
+    break
    case 'timing':{
     const pop=$('.time-adjust',this.el)
     pop.hidden=!pop.hidden
@@ -235,49 +344,97 @@ class SongReader{
     break
    }
    case 'reset':case 'earlier':case 'later':
-    this.offset=kind==='reset'?0:Math.min(10000,Math.max(-10000,this.offset+(kind==='earlier'?200:-200)))
-    prefs.set(this.key,this.offset)
+   case 'speaker-reset':case 'speaker-earlier':case 'speaker-later':{
+    const speaker=kind.startsWith('speaker-')
+    if(speaker&&!this.speakerKey)return
+    const step=speaker?100:200
+    const field=speaker?'speakerOffset':'songOffset'
+    this[field]=kind.endsWith('reset')?0:bounded(this[field]+(kind.endsWith('earlier')?step:-step))
+    prefs.set(speaker?this.speakerKey:this.key,this[field])
     this.lyricOptions()
     this.position(this.ms)
     this.resume()
     break
+   }
   }
  }
- renderPage(){
-  // Keep only this song's two comment tabs alive while the reader is open.
-  // Never restore a half-loaded response after switching songs.
-  if(this.showingComments&&!this.loadingComments){
-   this.commentsCache.set(this.showingComments,{
-    nodes:[...this.content.children],offset:$('.comment-scroll',this.content).scrollTop,seen:this.seen,
-   })
-  }
-  this.showingComments=null
-  this.cancel()
-  for(const b of this.el.querySelectorAll('.read-tabs button'))b.setAttribute('aria-pressed',String(b.dataset.read===this.tab))
-  if(this.tab==='lyrics')this.lyrics()
-  else this.comments()
- }
-
  lyricOptions(){
-  const root=this.content
-  const scale=Number(prefs.get('lyrics:size'))||0
+  const root=this.root
+  const scale=['0','1','2'].indexOf(prefs.get('lyrics:size'))
   const translate=prefs.get('lyrics:translation')!=='off'
-  this.lyricBox.dataset.scale=String(scale)
+  this.lyricBox.dataset.scale=String(Math.max(0,scale))
   this.lyricBox.classList.toggle('translated',translate)
   $('[data-read=translate]',root).setAttribute('aria-pressed',String(translate))
-  $('[data-read=size]',root).textContent=['标准','大字','特大'][scale]+' A'
-  $('[data-read=reset]',root).textContent=this.offset===0?'已对齐':(this.offset>0?'提前 ':'延后 ')+Math.abs(this.offset/1000).toFixed(1)+' 秒'
+  for(const b of root.querySelectorAll('[data-read=size]'))b.setAttribute('aria-pressed',String(b.dataset.size===this.lyricBox.dataset.scale))
+  $('[data-read=reset]',root).textContent=offsetLabel(this.songOffset)
+  if(this.speakerKey)$('[data-read=speaker-reset]',root).textContent=offsetLabel(this.speakerOffset)
+  $('[data-read=timing] span',root).textContent=this.offset?offsetLabel(this.offset):this.songOffset?'已抵消':'默认'
+  this.viewer?.layout()
   this.follow(false)
  }
+ upgradeLyrics(){
+  // A slower source must never pull the user out of a verse or an open menu.
+  if(!this.pendingScore||this.manual||this.leaveTools||this.lyricBox?.contains(document.activeElement))return
+  const {data,lines,track}=this.pendingScore
+  this.pendingScore=null
+  this.showLyrics(data,lines,track)
+ }
  async lyrics(){
-  const root=this.content
+  const root=this.root
+  this.viewer?.close()
+  this.viewer=this.pendingScore=null
+  this.closeTools()
+  this.trigger=null
   root.innerHTML=stub(this.match?'正在网易云核对歌手和版本…':'正在读取歌词…')
-  const signal=(this.request=new AbortController()).signal
+  this.lyricRequest?.abort()
+  this.resize.disconnect()
+  clearTimeout(this.resumeTimer)
+  this.manual=false
+  this.lines=this.lyricBox=null
+  this.active=this.upcoming=-1
+  this.ink=this.dots=null
+  const signal=(this.lyricRequest=new AbortController()).signal
+  const id=encodeURIComponent(this.song.id)
+  const enabled=!this.demo&&!this.match&&prefs.get('lyrics:community')!=='off'
+  const extra=enabled?(this.lyricData.get('words')||api('lyrics/words?id='+id,undefined,signal).then(track=>{
+   if(!signal.aborted)this.lyricData.set('words',track)
+   return track
+  },()=>null)):null
   try{
-   const data=this.lyricData.get(this.match)||await api('lyrics?id='+encodeURIComponent(this.song.id)+(this.match?'&match=1':''),undefined,signal)
+   const url='lyrics?id='+id+(this.match?'&match=1':'')
+   let data=this.lyricData.get(this.match)
+   if(!data){
+    try{
+     data=await api(url,undefined,signal)
+     if(!signal.aborted)this.lyricData.set(this.match,data)
+    }catch(err){
+     if(!extra||signal.aborted)throw err
+     const track=await extra
+     if(!communityLines(track,[],this.song.duration))throw err
+     data={}
+    }
+   }
    if(signal.aborted)return
-   this.lyricData.set(this.match,data)
    const lines=linesFor(data)
+   if(!extra||data.instrumental)return this.showLyrics(data,lines)
+   if(lines.length&&!this.lyricData.has('words'))this.showLyrics(data,lines)
+   const track=await extra
+   if(signal.aborted)return
+   const upgraded=communityLines(track,lines,this.song.duration)
+   if(upgraded){
+    this.pendingScore={data,lines:upgraded,track}
+    this.upgradeLyrics()
+   }else if(!this.lyricBox)this.showLyrics(data,lines)
+  }catch(err){
+   if(!signal.aborted&&!this.lyricBox)root.innerHTML=stub(err.message,true)
+  }
+ }
+ showLyrics(data,lines,track){
+   const root=this.root
+   this.viewer?.close()
+   this.viewer=this.ink=this.dots=null
+   this.resize.disconnect()
+   this.active=this.upcoming=-1
    if(!lines.length){
     const empty=data.instrumental?'纯音乐，请欣赏':this.match?'网易云里没有找到匹配的同版歌词':'这首歌暂时没有歌词'
     root.innerHTML=stub(empty)
@@ -287,33 +444,44 @@ class SongReader{
     return
    }
    const timed=lines[0].at!=null
+   const detail=track?'AMLL 逐字歌词'+(track.author?' · @'+esc(track.author):''):
+    !timed?'纯文本歌词':lines.some(l=>l.words)?'平台逐字歌词':'逐句歌词'
    const bilingual=lines.some(s=>s.translation)
    const duration=this.song.duration
    const text=lines.map((l,i)=>{
-    const words=esc(l.text)+(l.translation?'<small>'+esc(l.translation)+'</small>':'')
-    return timed&&l.at<duration?'<button data-line="'+i+'" title="跳至 '+time(l.at)+'">'+words+'</button>':'<div>'+words+'</div>'
+    const words='<span class="verse">'+esc(l.text)+'</span>'+(l.translation?'<small>'+esc(l.translation)+'</small>':'')
+    return timed&&l.at<duration?'<button tabindex="-1" data-line="'+i+'" title="跳至 '+time(l.at)+'">'+words+'</button>':'<div>'+words+'</div>'
    }).join('')
    const source=data.fromAlbum?'网易云匹配 · '+esc(data.fromAlbum):''
    root.innerHTML=(source?'<div class="lyric-source"><span class="one-line" title="'+source+'">'+source+'</span><button data-read="original" aria-label="隐藏匹配的歌词">隐藏</button></div>':'')+
     '<div class="lyric-frame">'+
-    '<div class="lyric-lines'+(timed?' synced':'')+'" tabindex="0" aria-label="歌词内容">'+text+'</div>'+
-    '<button data-read="follow" hidden>'+icon('equalizer',15)+'回到当前</button></div>'+
-    '<div class="lyric-options">'+
-    (this.demo?'<small>示例歌词</small>':!timed?'<small>暂无逐句时间</small>':'')+
-    '<button data-read="translate" '+(bilingual?'':'hidden')+' aria-label="显示译文">译文</button>'+
-    '<button data-read="size" aria-label="切换歌词字号"></button>'+
-    '<button data-read="timing" '+(timed?'':'hidden')+' aria-expanded="false">'+icon('clock',15)+'校准</button>'+
-    '<div class="time-adjust" hidden><button data-read="earlier">提前 0.2 秒</button><button data-read="reset" aria-label="重置歌词时间" title="重置歌词时间"></button><button data-read="later">延后 0.2 秒</button></div></div>'
+    '<div class="lyric-lines'+(timed?' synced':'')+'" tabindex="0" role="group" aria-label="歌词内容"'+
+     (timed&&duration?' aria-description="上下键选择歌词，回车跳转"':'')+'>'+text+'</div>'+
+    '<div class="read-jump" hidden><button data-read="cue" hidden>'+icon('play',16)+'<time></time>从这句播放</button>'+
+    '<button data-read="follow">'+icon('equalizer',15)+'回到当前</button></div></div>'+
+    '<div class="lyric-bar"><button class="type-btn" data-read="tools" aria-label="歌词设置" title="歌词设置" aria-expanded="false" aria-controls="lyric-settings">A<span>a</span></button>'+
+    '<div class="lyric-options" id="lyric-settings" role="group" aria-label="歌词设置">'+
+    '<div class="size-row">歌词字号<div role="group" aria-label="歌词字号">'+['标准','大','特大'].map((name,i)=>'<button data-read="size" data-size="'+i+'">'+name+'</button>').join('')+'</div></div>'+
+    '<button data-read="translate" '+(bilingual?'':'hidden')+'>显示译文<i aria-hidden="true"></i></button>'+
+    '<button data-read="timing" '+(timed?'':'hidden')+' aria-controls="lyric-offset" aria-expanded="false">歌词时间<span></span>'+icon('down',15)+'</button>'+
+    '<div class="time-adjust" id="lyric-offset" hidden>'+timeRow()+(this.speakerKey?timeRow(true):'')+'</div>'+
+    '<button data-read="fullscreen" aria-label="全屏" hidden></button>'+
+    (this.demo||this.match?'':'<button data-read="community" aria-pressed="'+(prefs.get('lyrics:community')!=='off')+'" title="向 AMLL 公开曲库查询当前歌曲编号">优先社区逐字歌词<i></i></button>')+
+    '<small>'+(this.demo?'示例 · ':'')+detail+' <a href="/amll/source.html" target="_blank" rel="noopener" aria-label="AMLL 源码与许可">源码与许可</a></small></div></div>'
    this.lines=lines
+   this.trigger=$('.type-btn',root)
    this.lyricBox=$('.lyric-lines',root)
-   for(const ev of ['wheel','touchmove','pointerdown'])this.lyricBox.addEventListener(ev,()=>this.browse(),{passive:true})
-   this.lyricBox.onkeydown=e=>{if(['ArrowUp','ArrowDown','Home','End','PageDown','PageUp','Tab'].includes(e.key))this.browse()}
+   this.cue=$('[data-read=cue]',root)
+   this.resize.observe(this.lyricBox)
+   this.screenChange()
+   for(const ev of ['wheel','touchmove'])this.lyricBox.addEventListener(ev,()=>this.browse(),{passive:true})
+   this.lyricBox.onscroll=()=>this.previewScroll()
+   this.lyricBox.onkeydown=e=>this.browseKey(e)
+   this.lyricBox.addEventListener('focusout',()=>queueMicrotask(()=>this.upgradeLyrics()))
    this.lyricOptions()
+   this.mountView()
    this.position(this.ms)
    this.follow(false)
-  }catch(err){
-   if(!signal.aborted)root.innerHTML=stub(err.message,true)
-  }
  }
  comments(){
   this.showingComments=this.sort
@@ -326,9 +494,9 @@ class SongReader{
    return
   }
   this.seen=new Set()
-  this.content.innerHTML='<div class="comment-filter"><button data-read="hot">热门</button><button data-read="new">最新</button><small></small></div>'+
+  this.content.innerHTML='<div class="comment-filter"><button data-read="hot">热门</button><button data-read="new">最新</button><small></small><button data-read="lyrics" aria-label="返回歌词" title="返回歌词">'+icon('close',18)+'</button></div>'+
    '<div class="comment-scroll" tabindex="0" aria-label="评论列表"><div class="comments"></div><div class="comment-end"></div></div>'
-  for(const b of this.content.querySelectorAll('.comment-filter button'))b.setAttribute('aria-pressed',String(b.dataset.read===this.sort))
+  for(const b of this.content.querySelectorAll('.comment-filter button:not([data-read=lyrics])'))b.setAttribute('aria-pressed',String(b.dataset.read===this.sort))
   this.commentPage(0)
  }
  async commentPage(offset){
@@ -336,7 +504,7 @@ class SongReader{
   const tail=$('.comment-end',this.content),items=$('.comments',this.content)
   const more=(label,next=offset)=>'<button data-read="more" data-offset="'+next+'">'+label+'</button>'
   tail.innerHTML='<small>正在读取评论…</small>'
-  const signal=(this.request=new AbortController()).signal
+  const signal=(this.commentRequest=new AbortController()).signal
   try{
    const params=new URLSearchParams({id:this.song.id,sort:this.sort,offset})
    const data=await api('comments?'+params,undefined,signal)

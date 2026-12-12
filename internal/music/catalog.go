@@ -14,9 +14,11 @@ import (
 type Song = online.Saved
 type List = online.NeteaseList
 type Collection struct {
-	Name  string `json:"name"`
-	Songs []Song `json:"songs,omitempty"`
-	Lists []List `json:"lists,omitempty"`
+	Name    string   `json:"name"`
+	Songs   []Song   `json:"songs,omitempty"`
+	Lists   []List   `json:"lists,omitempty"`
+	Omitted int      `json:"omitted,omitempty"`
+	Mix     []Choice `json:"mix,omitempty"` // aligned with Songs, only for 随便听听
 }
 type Library interface {
 	Browse(ctx context.Context, member, source, query string) (Collection, error)
@@ -197,10 +199,26 @@ func pick(songs []Song, title, artist string, info *breakdown) (Song, error) {
 }
 
 func Lookup(ctx context.Context, lib Library, member, title, artist string) (Song, error) {
-	diagnostic.Start(ctx, "music", "搜索网易云", "")
+	if multi, ok := lib.(interface {
+		Lookup(context.Context, string, string, string) (Song, error)
+	}); ok {
+		return multi.Lookup(ctx, member, title, artist)
+	}
+	return lookup(ctx, lib, member, title, artist, "网易云")
+}
+
+func lookup(ctx context.Context, lib Library, member, title, artist, label string) (Song, error) {
+	song, _, err := searchMatches(ctx, lib, member, title, artist, label)
+	return song, err
+}
+
+// Keep the matching search page around so voice playback can check other
+// editions of the same recording without a second catalogue request.
+func searchMatches(ctx context.Context, lib Library, member, title, artist, label string) (Song, []Song, error) {
+	diagnostic.Start(ctx, "music", "搜索"+label, "")
 	c, err := lib.Browse(ctx, member, "search", strings.TrimSpace(title+" "+artist))
 	if err != nil {
-		return Song{}, err
+		return Song{}, nil, err
 	}
 	match := func(c Collection) (Song, error, string) {
 		diagnostic.Start(ctx, "music", "核对歌名和歌手", "")
@@ -217,9 +235,10 @@ func Lookup(ctx context.Context, lib Library, member, title, artist string) (Son
 		diagnostic.Start(ctx, "music", "按完整歌名再查一次", "")
 		alt, e := lib.Browse(ctx, member, "search", artist+"的"+title)
 		if e != nil {
-			return Song{}, e
+			return Song{}, nil, e
 		}
-		s, err, _ = match(alt)
+		c = alt
+		s, err, _ = match(c)
 	}
-	return s, err
+	return s, c.Songs, err
 }

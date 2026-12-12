@@ -19,7 +19,8 @@ import (
 
 // Optional server-side read-only integration probe. There is deliberately
 // no Xiaomi client and no audio output. Report only success/failure.
-func TestNeteaseBrowserRanges(t *testing.T) {
+func probeAccount(t *testing.T) (*online.Netease, profile) {
+	t.Helper()
 	root := os.Getenv("ZAITING_PROBE_DIR")
 	if root == "" {
 		t.Skip("set ZAITING_PROBE_DIR to the read-only data volume")
@@ -43,9 +44,15 @@ func TestNeteaseBrowserRanges(t *testing.T) {
 		t.Fatal("music service not linked")
 	}
 	n.File = ""
+	return n, owner
+}
+
+func TestNeteaseBrowserRanges(t *testing.T) {
+	n, owner := probeAccount(t)
 	a := &App{preparing: make(chan struct{}, 1)}
 	a.members.music = n
-	a.lib = music.Household{Cloud: n}
+	a.services = music.NewServices("", music.Household{Cloud: n})
+	a.lib = a.services
 	defer a.browsers.Revoke(owner.ID, "")
 	call := func(path, body string) object {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/local/"+path, strings.NewReader(body))

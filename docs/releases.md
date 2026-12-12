@@ -1,40 +1,107 @@
 # 并行开发与发布
 
+Mac mini 长期运行体验版，允许多个功能一起试用。每项功能单独验收，验证稳定后再进入主干。部署到家里和向 GitHub 发布是两步独立操作。
+
+| 位置 | 用途 |
+| --- | --- |
+| `stable` | 维护者本机的稳定主干。新功能从这里开始，代码只在按功能验收后合入。 |
+| `codex/<功能>` | 单个功能的开发和修复，保留可独立合入的提交。 |
+| `dev` | Mac mini 的长期体验分支。以 `status` 返回的运行提交核对实际版本。 |
+| GitHub `main` | 对外发布的稳定源码。维护者通过独立的 `publish/main` 准备公开提交。 |
+
+普通公开克隆可以直接用 `main` 作稳定主干，不需要复制维护者的私人分支结构。下文的命令以维护者本地的 `stable` 为例。
+
 ## 每个会话有自己的工作目录
 
-用一个集成分支汇总功能，每个会话从同一个已验证的提交新建分支和 worktree。分支保存不同的提交，worktree 让各自正在编辑的文件、暂存区和测试输出也分开。两个窗口在一个目录里切分支会影响彼此。
+同一功能继续用原工作目录。新功能从稳定主干新建独立分支和 worktree，避免多个会话在同一目录切换分支、暂存或覆盖文件。
 
 ```powershell
+git status -sb
 git worktree list
-git log --oneline --decorate -5 codex/integration
+git log --oneline --decorate -5 stable
 $checkout = Join-Path $HOME '.codex/worktrees/speaker-volume/zaiting'
-git worktree add -b codex/speaker-volume $checkout codex/integration
+git worktree add -b codex/speaker-volume $checkout stable
 Set-Location $checkout
 ```
 
-示例里的 `speaker-volume` 换成当前任务名。已有专用工作目录就复用它。新克隆的仓库如果只有主分支，从已验证的主分支建立集成分支即可。功能会话只在自己的目录修改、测试、提交。不要复制另一个会话的在改文件、真实家庭数据或整份构建缓存。
+用实际功能名替换 `speaker-volume`。只提交自己的改动。若依赖另一个尚未验收的功能，记录依赖关系，一起放到体验版验证，等依赖稳定后再按顺序合入主干。修复仅在体验版出现的问题时，优先回原功能分支修复，保留可单独提取的提交。
 
 ## 集成和验证
 
-由一个会话在 `codex/integration` 所在目录逐个合并。合并前可以用 `git merge-tree --write-tree HEAD codex/speaker-volume` 预查冲突。检查功能之间是否互相影响，即使没有文本冲突也要跑回归。
+功能分支本地验证、体验版组合验证和稳定主干独立回归都要覆盖本次改动。测试使用独立端口、临时数据和静音演示。常用命令如下。
 
 ```sh
 git status -sb
-git merge --no-ff codex/speaker-volume
-git diff --check HEAD^1 HEAD
+git diff --check
 go test ./...
 go vet ./...
-node --test tests/*.test.mjs
+node --test tests/*.test.mjs providers/qq/server.test.cjs
 sh tests/mac-release.sh
 ```
 
-网页改动还应构建程序并跑 [浏览器回归](development.md#验证)。本地手工体验选一个空闲端口，例如 `go run . -mode demo -listen 127.0.0.1:28563`。静音演示不会连接家庭服务。浏览器回归会另外启动一个临时空家庭，覆盖免登录开关。
+网页改动还应构建程序并跑[浏览器回归](development.md#验证)。手工体验可用 `go run . -mode demo -listen 127.0.0.1:28563`。静音演示不会连接家庭服务。准备上机前记录通过测试的功能提交号，后续验收使用这个确切版本。
+
+## 部署体验版
+
+1. 用 [`status`](#打包与切换) 读取 Mac mini 的运行提交，与 `git rev-parse dev` 对照。若其他会话已上线更新，先核对两者的历史。运行提交包含当前 `dev` 时可以快进对齐。若发生过回退或历史分叉，先核实差异，避免覆盖已上线的功能或重新带入故障版本。
+2. 从最新 `dev` 建临时候选分支，只合入通过本地测试的功能提交。冲突在候选分支处理，不将其他试用功能合回原功能分支。每次重试使用新的候选分支名，保留原提交可追溯。
+3. 在候选分支上做组合回归。使用 `stage` 打包并静音验证，确认仍以当前运行版本为基础，再用 `activate` 切换。支持 `ZAITING_STAGE_BASE` 的脚本可将它设为本次 `status` 返回的完整运行提交号，同时检查本地和主机上的版本。多个会话可以同时开发，发布按顺序进行。若运行版本已变化，基于新的运行版本重新合并和验证。
+4. 再用 `status` 确认服务健康且运行提交与候选提交一致，才把本地 `dev` 快进到该提交。仅做 `stage` 时保留候选分支，不移动 `dev`。失败时检查实际运行版本，必要时按[回退说明](#打包与切换)恢复。
+
+下面以音量功能为例。命令在自己的干净工作目录执行，切换分支前先保存已验证的提交号。每步成功后再继续。
+
+```powershell
+$feature = git rev-parse codex/speaker-volume
+git switch -c codex/preview-volume dev
+git merge --no-ff --no-edit $feature
+git diff --check dev HEAD
+```
+
+完成组合测试、切换和版本核对后，在自己的工作目录短暂切换到 `dev` 进行快进。如果别的会话正在使用该分支，先核对它的进度，避免并发改写。
+
+```powershell
+git switch dev
+git merge --ff-only codex/preview-volume
+git switch codex/speaker-volume
+```
+
+## 按功能验收
+
+- 记录试用的功能提交、对应的体验版提交、已验证的场景和结果。播放、进度或多音箱改动要覆盖相应的实际使用场景。仅构建成功、健康检查通过或暂时没人反馈，都不足以证明功能稳定。
+- 发现问题时继续在原功能分支修复，重新走体验流程。需要先撤出某项功能时，在体验候选中单独撤销对应改动，复测其他功能，保留其他会话的成果。
+- 验收通过后，从最新 `stable` 新建独立候选，只合入通过验收的确切功能提交和已验证的依赖。检查差异，重跑相关测试，确认脱离其他体验功能也能正常工作。若旧功能分支混有其他试用代码，先在干净分支挑出目标改动并重新验证。
+
+```powershell
+# $feature 是已验收的完整提交号，不能用仍在变化的分支最新提交替代。
+git switch -c codex/verify-volume stable
+git merge --no-ff --no-edit $feature
+git diff --stat stable HEAD
+git diff --check stable HEAD
+```
+
+稳定候选通过独立回归后才执行下列步骤。若快进失败，说明主干已变动，基于新主干重新验证。不要将 `dev` 整体合入稳定主干。
+
+```powershell
+git switch stable
+git merge --ff-only codex/verify-volume
+git switch codex/speaker-volume
+```
+
+例如音量功能已验收，歌词功能仍在观察，两者都可以留在 Mac mini。此时稳定候选只包含音量改动。稳定主干更新后，Mac mini 仍运行体验版。
 
 ## 发布源码
 
-从 GitHub 克隆的仓库可以按常规分支和拉取请求流程发布。若本机还保留独立的私人开发历史，先按 [公开源码前的检查](development.md#公开源码前) 审核本次文件变化。把审核过的代码作为新提交接到最新的公开 `main` 上，保留远端已有改动。不要直接将私人历史合到公开分支，也不要批量推送全部分支和标签。推送后核对远端提交和文件。发布源码不会切换家里的服务。
+按稳定版本发布，不按时间或部署次数自动推送。公开克隆可以按常规分支和拉取请求流程发布。维护者从最新的公开 `main` 出发，在 `publish/main` 上应用已验收的稳定改动，保留远端更新，按[公开源码前的检查](development.md#公开源码前)核对差异、隐私、第三方许可和测试结果。只推送审核后的公开提交，不推送私人分支、体验版历史或全部标签。发布后核对远端提交和文件。
+
+## 可选的 QQ 音乐组件
+
+`tools/mac.mjs` 不更新 QQ 音乐组件。启用 QQ 音乐时，另按[部署指南](setup.md#启用-qq-音乐)维护组件。已安装的主服务只需在同一 Compose 项目启动 `zaiting-qq`，例如 `docker compose -f compose.yaml -f compose.qq.yaml up -d --build --no-deps zaiting-qq`。用主服务的基础配置更新时，不加 `--remove-orphans`，否则 Compose 会移除独立的 QQ 组件。切换主服务前后均检查已连接平台，不用真实设备试播。
 
 ## Mac mini 的现有家庭服务
+
+### 打包与切换
+
+`stage` 从当前 Git 提交提取构建所需文件，在本机补齐依赖并运行测试，将构建材料打成 `.tar.gz`，通过 SSH 传到 Mac mini。Mac 核对 SHA-256 后构建镜像并静音验证。运行 `activate` 才会切换到新镜像。整个过程使用 Mac 原有的配置和数据卷，无需从 GitHub 拉取代码。
 
 工具针对已按本项目 Compose 部署的 `~/Zaiting/src`，需要原有的 `.env`、`zaiting:home`、`zaiting_private` 和已启用播放的家庭模式。首次安装请按[家庭部署指南](setup.md)操作。使用 Node、Git、Go、tar 和系统 OpenSSH。SSH 别名和认证由本机管理，首次连接先确认主机指纹。示例中的 `home-mac` 替换为已配置的 SSH 别名或 `用户名@地址`，也可以用本机的 `ZAITING_SSH` 环境变量。
 

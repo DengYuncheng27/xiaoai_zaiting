@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"zaiting/internal/diagnostic"
+	"zaiting/internal/music"
 	"zaiting/internal/output"
 	"zaiting/internal/player"
 )
@@ -235,14 +236,15 @@ func MeanLevel(levels map[string]int) int {
 	return (total + n/2) / n
 }
 func (g *Group) Push(ctx context.Context, it player.Item, ms int64, _ bool) (player.Delivery, error) {
-	diagnostic.Start(ctx, "music", "准备全屋音频", "网易云音乐")
+	diagnostic.Start(ctx, "music", "准备全屋音频", music.PlatformLabel(it.Song.ID))
+	failed := player.Delivery{Volume: -1, SourceFailed: true}
 	raw, err := g.resolve(ctx, it)
 	if err != nil {
-		return player.Delivery{}, err
+		return failed, err
 	}
 	clip, err := Open(ctx, raw)
 	if err != nil {
-		return player.Delivery{}, err
+		return failed, err
 	}
 	defer clip.Close()
 	return g.send(ctx, clip, ms)
@@ -250,7 +252,7 @@ func (g *Group) Push(ctx context.Context, it player.Item, ms int64, _ bool) (pla
 func (g *Group) send(ctx context.Context, clip *Clip, ms int64) (player.Delivery, error) {
 	start, offset, err := clip.Position(ctx, ms)
 	if err != nil {
-		return player.Delivery{}, err
+		return player.Delivery{Volume: -1, SourceFailed: true}, err
 	}
 	n := int64(len(clip.data)) - start
 	var token [16]byte
@@ -263,7 +265,7 @@ func (g *Group) send(ctx context.Context, clip *Clip, ms int64) (player.Delivery
 	if g.bridge.Outputs != nil {
 		data, e := clip.prefix(ctx, len(clip.data))
 		if e != nil {
-			return player.Delivery{Volume: -1}, e
+			return player.Delivery{Volume: -1, SourceFailed: true}, e
 		}
 		s, err = g.playMixed(ctx, key, data[start:])
 	} else {

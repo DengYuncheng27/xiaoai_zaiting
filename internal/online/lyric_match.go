@@ -45,7 +45,7 @@ func (n *Netease) AlternateLyrics(ctx context.Context, id int64) (Lyrics, error)
 	if err != nil {
 		return Lyrics{}, err
 	}
-	if words.Original == "" || words.Instrumental {
+	if (words.Original == "" && words.YRC == "") || words.Instrumental {
 		return Lyrics{}, nil
 	}
 	words.FromAlbum = other.Album

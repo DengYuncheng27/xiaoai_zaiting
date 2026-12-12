@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+html,body{height:100%;margin:0;overflow:hidden}
+body{
+ font-family:"PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+ -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+ --amll-lp-color:#1e1d1a;--amll-lp-hover-bg-color:#6353350a
+}
+body .amll-lyric-player.dom{
+ --amll-lp-line-width-aspect:1;--amll-lp-line-padding-x:9px;--lyric-line-padding-x:9px;
+ line-height:1.42;font-weight:700;letter-spacing:-.024em;mix-blend-mode:normal
+}
+[data-amll-role="line-wrapper"]{cursor:pointer}
+[data-amll-role="main"]{overflow-wrap:anywhere}
+/* The stock dim layer targets white text on dark artwork. Keep the two
+   mask layers equally legible on paper, including after a long seek. */
+.amll-lyric-player [data-amll-role="line"]:not([class*="_gradientMask"]){
+ --bright-mask-alpha:.53;--dark-mask-alpha:.53
+}
+.amll-lyric-player [data-amll-role="line"]:not([class*="_gradientMask"])>[data-amll-role="main"][aria-hidden]{opacity:.53}
+.amll-lyric-player [data-amll-role="line-wrapper"]:has(>[class*="_active"]){opacity:1!important}
+.amll-lyric-player [data-amll-role="translation"]{
+ opacity:.54;
+ font-size:max(.66em,13px);font-weight:500;letter-spacing:-.01em;line-height:1.46;margin-top:.19em
+}
+.amll-lyric-player [class*="_active"]>[data-amll-role="translation"]{opacity:.86}
+.center [data-amll-role="line-wrapper"]{align-items:center;text-align:center}
+.center [data-amll-role="line"]{transform-origin:center;text-align:center}
+.center [data-amll-role="interlude-dot-container"]{left:50%;translate:-50%}
+@media(hover:none){body{--amll-lp-hover-bg-color:transparent}}
+[data-amll-role="line-wrapper"].cue-line{background:#cc451711;box-shadow:inset 0 0 0 1px #cc45171a;border-radius:12px;opacity:1!important}

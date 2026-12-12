@@ -22,7 +22,7 @@ type Saved struct {
 	Album      string `json:"album,omitempty"`
 	Cover      string `json:"cover,omitempty"`
 	DurationMS int64  `json:"duration"`
-	Source     string `json:"-"`
+	Source     string `json:"provider,omitempty"`
 	Restricted bool   `json:"-"`
 	Member     bool   `json:"-"`
 }

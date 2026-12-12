@@ -1,4 +1,5 @@
-import {scrubber,rangeEvents} from './seek.js'
+import {primary,currentChanged} from './platforms.js'
+import {scrubber} from './seek.js'
 import {choose,closeChoices} from './choices.js'
 import {cycleMode,pickMode,setMode} from './modes.js'
 import {api,$,app,esc,sheet,dismiss,toast} from './ui.js'
@@ -8,10 +9,13 @@ import {clock,canSkip,voiceLabel,standalone} from './format.js'
 import {outputPanel,calibrate} from './outputs.js'
 import {outputIcon} from './icons.js'
 import {createLibrary} from './browse.js'
-import {searchMusic,queue,syncLibrary} from './library.js'
-import {voice,volume,settings} from './settings.js'
+import {mobilePlayer} from './mobile.js'
+import {queue,syncQueue} from './library.js'
+import {settings} from './settings.js'
+import {createVolume} from './volume.js'
+import {syncSaves} from './saves.js'
 
-import {showReader,syncReader,readTime,closeReader} from './reading.js'
+import {SongPanel} from './reading.js'
 import {LocalPlayer} from './local.js'
 import {diagnostics} from './diagnostics.js'
 import {groupPanel,groupVolume,syncGroupVolume} from './group.js'
@@ -19,30 +23,62 @@ import {groupPanel,groupVolume,syncGroupVolume} from './group.js'
 let local
 const outputs=()=>state.group?[state.group,...state.rooms.filter(d=>!state.group.members.includes(d.id)),local]:[...state.rooms,local]
 let state,room,selected='',waiting='',connected=true,stamp=0,flight=0
-let scrubbing,library
+let scrubbing,library,volume,panel
 const key=()=> 'zaiting:room:'+state.user.id
 function accept(next){
  if(!next.user || next.pairOnly||next.user.id!==state.user.id){local.dispose();location.reload();return}
- if(next.music.linked_ms!==state.music.linked_ms||next.music.linked!==state.music.linked||next.music.expired!==state.music.expired){
-  local.dispose();local=new LocalPlayer(next,paint);dismiss();closeReader()
+ if(currentChanged(state,next,local.player.current.song)){
+  local.dispose();local=new LocalPlayer(next,paint);dismiss();panel.reset()
  }
+ if(!stamp||next!==state)stamp=performance.now()
  state=next
  const last=room?.id
  const targets=outputs()
  room=targets.find(d=>d.id===selected)||targets[0]
  selected=room?.id||''
  if(last&&last!==selected)dismiss()
- connected=true;stamp=performance.now()
+ connected=true
  paint()
+}
+function position(ms){
+ move(ms)
+ panel.position(ms)
+}
+function playhead(p){
+ return clock(p,room.local||p.buffering||!connected?0:performance.now()-stamp)
+}
+// Use the same clock for lyrics and transport. Sample only the visible
+// sentence at 30 Hz. Do not repaint the whole deck or poll the speaker faster.
+let frame=0,lastWord=-Infinity,lastDeck=-Infinity
+function tick(now){
+ frame=0
+ if(document.hidden||waiting||(!connected&&!room.local))return
+ const reading=panel.lines?.[0]?.at!=null&&!panel.root.hidden&&!panel.el.hidden&&!sheet.open
+ if(now-lastDeck>=300||reading&&now-lastWord>=32){
+  const p=room.player
+  if(!p.playing||p.buffering)return
+  if(!scrubbing()){
+   const ms=playhead(p)
+   if(now-lastDeck>=300){move(ms);lastDeck=now}
+   panel.position(ms)
+  }
+  lastWord=now
+ }
+ frame=requestAnimationFrame(tick)
 }
 function paint(){
  if(!room||!local||!$('#hero'))return
  const dragging=scrubbing()
- render({...state,rooms:outputs()},room,waiting,dragging,connected)
- syncReader(room,waiting,connected,dragging)
- syncLibrary(room,waiting,connected)
+ render({...state,rooms:outputs()},room,waiting,connected)
+ panel.update(room,state.demo)
+ const p=room.player
+ if(!dragging)position(playhead(p))
+ if(!frame&&p.playing&&!p.buffering&&!waiting&&!document.hidden)frame=requestAnimationFrame(tick)
+ syncQueue(room,waiting,connected)
  syncGroupVolume()
- library.sync(room,state)
+ library.sync(room,state,waiting)
+ volume.sync()
+ syncSaves(room.player.current.song,state,connected,library)
 }
 async function refresh(){
  const id=++flight
@@ -116,31 +152,31 @@ async function changeGroup(edit){
   toast(only?'全屋播放 · '+only.name:next.group?'全屋播放 · '+next.group.members.length+' 台音箱':'已结束全屋播放')
  }finally{waiting='';paint()}
 }
-async function handle(kind,button){
+async function handle(kind,button,keyboard=false){
  if(kind==='devices'){devices(button);return}
- if(kind==='player'){library.close();return}
+ if(kind==='player'){library.player(button);return}
  if(kind==='library'){library.open();return}
  if(kind==='diagnostics'){diagnostics(outputs(),room,state.demo);return}
  if(kind==='settings'||!room){openSettings();return}
  const p=room.player
- const linked=state.music.linked&&!state.music.expired
- if(kind==='lyrics'||kind==='comments'){showReader(kind,room,send,state.demo);paint();return}
- if(kind==='voice'){voice(state,room,send,refresh);return}
+ const linked=!!primary(state)
+ if(kind==='comments'){
+  const fromLibrary=!!button.closest('#dock')
+  if(fromLibrary)library.player(button)
+  panel.toggleComments(fromLibrary)
+  return
+ }
  if(kind==='volume'){
   if(room.fixedVolume){toast('请使用这台 DLNA 设备的音量键');return}
   if(room.members)groupVolume(state,room,send,()=>room)
-  else volume(room,send)
+  else volume.open(button,keyboard)
   return
  }
  if(kind==='queue'){queue(room,send);return}
- if(kind==='search'){
-  if(!linked){openSettings();return}
-  searchMusic(room,send,state.demo,()=>handle('voice'),()=>{closeReader();library.close()})
-  return
- }
+ if(kind==='search'){panel.closeTools();library.search();return}
  if(kind==='toggle'&&!p.current.song.id){
   if(!linked){openSettings();return}
-  await send({kind:'start',source:'daily'})
+  await send({kind:'start',source:'mix'})
   return
  }
  if(kind==='toggle')kind=p.playing?'pause':'resume'
@@ -166,37 +202,19 @@ function events(){
   if(b.matches('.mode-picker')){
    if(b.getAttribute('aria-expanded')==='true')closeChoices(true)
    else cycleMode(b,send,room.player.revision)
-  }else if(b.dataset.do)handle(b.dataset.do,b).catch(e=>toast(e.message))
+  }else if(b.dataset.do)handle(b.dataset.do,b,e.detail===0).catch(e=>toast(e.message))
  })
  document.addEventListener('error',e=>{
   if(e.target.closest?.('.reader-avatar')){e.target.remove();return}
   if(e.target.tagName==='IMG'&&!e.target.src.endsWith('/art/3.svg'))e.target.src='/art/3.svg'
  },true)
  document.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.repeat||e.metaKey||e.ctrlKey||e.altKey||sheet.open||e.target.closest('input,select,textarea,[contenteditable]'))return
+  if(e.defaultPrevented||e.isComposing||e.repeat||e.metaKey||e.ctrlKey||e.altKey||sheet.open||e.target.closest('input,select,textarea,[contenteditable]'))return
   if(e.key==='/'){e.preventDefault();handle('search')}
   if(e.code==='Space'&&!e.target.closest('button')){e.preventDefault();handle('toggle')}
  })
- scrubbing=scrubber(app,()=>room,ms=>{move(ms);readTime(ms)},send,paint)
- rangeEvents(sheet,'#quick-level',{
-  preview(input){
-   input.style.setProperty('--progress',input.value+'%')
-   $('output',input.parentElement).textContent=input.value+'%'
-  },
-  async commit(input){
-   if(!input.isConnected||input.dataset.output!==room.id)return
-   input.disabled=true
-   try{await send({kind:'volume',value:+input.value})}
-   finally{input.disabled=false;reset(input)}
-  },
-  cancel:reset
- })
- function reset(input){
-  if(!input.isConnected||input.dataset.output!==room.id)return
-  input.value=room.player.volume
-  input.style.setProperty('--progress',input.value+'%')
-  $('output',input.parentElement).textContent=input.value+'%'
- }
+ scrubbing=scrubber(app,()=>room,position,send,paint)
+ volume=createVolume(()=>room,send)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!waiting)refresh()})
 }
 async function init(){
@@ -207,16 +225,16 @@ async function init(){
  try{selected=sessionStorage.getItem(key())||localStorage.getItem(key())||''}catch{}
  window.addEventListener('zaiting:logout',()=>local.dispose())
  shell()
+ panel=new SongPanel(send)
  library=createLibrary(send)
+ mobilePlayer(library,()=>room)
  events()
  accept(state)
- setInterval(()=>{
-  const p=room?.player
-  if(p?.playing&&!scrubbing()&&!waiting&&(connected||room.local)&&!document.hidden){
-   const ms=clock(p,room.local?0:performance.now()-stamp)
-   move(ms);readTime(ms)
-  }
- },350)
+ // A direct link is a view only, with the same Back behaviour as the tab.
+ if(location.hash==='#radio'&&room&&primary(state)){
+  history.replaceState(history.state,'',location.pathname+location.search)
+  library.open('mix')
+ }else library.start()
  async function poll(){
   if(!document.hidden&&!waiting)await refresh()
   setTimeout(poll,room?.player.playing||room?.player.busy?1750:3500)

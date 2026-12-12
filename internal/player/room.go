@@ -22,17 +22,18 @@ type Device interface {
 	Release()
 }
 type Delivery struct {
+	SourceFailed     bool // audio preparation failed before any speaker command
 	Interrupted      bool // a failed hand-off can already have silenced the old track
 	Offset, Duration int64
 	Volume           int
 }
 type Feedback struct {
 	Playing, Paused, Foreign bool
-	// Finished is an explicit end from a sender that owns the audio clock.
-	Finished bool
-	Sent     bool // the complete audio response, including a seek suffix, has been sent
-	Position int64
-	Volume   int
+	Sent                     bool  // the complete audio response, including a seek suffix, has been sent
+	AudioMS                  int64 // measured end of music before a speaker-only silent tail, zero if unavailable
+	Position                 int64
+	Volume                   int
+	Finished                 bool // explicit end from a sender that owns the audio clock
 }
 
 type Snapshot struct {
@@ -45,6 +46,7 @@ type Snapshot struct {
 type Status struct {
 	Mode        string `json:"mode"`
 	Cycles      bool   `json:"cycles,omitempty"`
+	MixProvider string `json:"mixProvider,omitempty"`
 	Current     Item   `json:"current"`
 	Playing     bool   `json:"playing"`
 	Ended       bool   `json:"ended"`
@@ -78,11 +80,13 @@ type Room struct {
 	lastSave      time.Time
 	lastReport    time.Time
 	endSince      time.Time
+	tailAt        time.Time // one extra status check just inside a known silent tail
 	missed, quiet int
 	// Only the most recently confirmed direct request may be corrected.
-	// These two fields are transient, guarded by op. No speech is stored.
+	// These fields are transient, guarded by op. No speech is stored.
 	requestAt     time.Time
 	beforeRequest []Item
+	nativeUntil   time.Time // a declined voice request may move the speaker to Xiaomi's player
 }
 
 type persisted struct {
@@ -132,7 +136,7 @@ func (r *Room) Status() Status {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	q := r.snap.Queue
-	return Status{Mode: q.mode(), Cycles: q.cycling(), Estimated: r.device != nil && !q.Empty(), Current: q.Current, Playing: !r.since.IsZero(), Ended: r.snap.Ended, Position: r.position(), Volume: r.snap.Volume, Busy: r.busy, Problem: r.problem, Revision: r.snap.Revision, Next: len(q.Next), HasPrevious: q.hasPrevious(), DailyAfter: q.DailyFor != "", Finish: q.Finish}
+	return Status{Mode: q.mode(), Cycles: q.cycling() || q.mixing(), MixProvider: q.mixProvider(), Estimated: r.device != nil && !q.Empty(), Current: q.Current, Playing: !r.since.IsZero(), Ended: r.snap.Ended, Position: r.position(), Volume: r.snap.Volume, Busy: r.busy, Problem: r.problem, Revision: r.snap.Revision, Next: len(q.Next), HasPrevious: q.hasPrevious(), DailyAfter: q.DailyFor != "", Finish: q.Finish}
 }
 func (r *Room) Snapshot() Snapshot {
 	r.mu.RLock()
@@ -202,11 +206,14 @@ func Message(err error) string {
 		return ""
 	}
 	var u *url.Error
+	var missing *music.NoFullTrack
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return "连接超时，请稍后重试"
 	case errors.As(err, &u):
 		return "音乐服务暂时无法连接，请检查网络"
+	case errors.As(err, &missing):
+		return missing.Error()
 	case errors.Is(err, online.ErrRestricted):
 		return online.ErrRestricted.Error()
 	case errors.Is(err, online.ErrNoAudio):
@@ -231,6 +238,7 @@ func (r *Room) put(s Snapshot, playing bool) {
 	r.mu.Lock()
 	r.snap = s
 	r.endSince = time.Time{}
+	r.tailAt = time.Time{}
 	r.since = time.Time{}
 	if playing {
 		r.since = r.now()
@@ -273,7 +281,17 @@ func (r *Room) perform(ctx context.Context, member string, a Action, origin stri
 	}
 	r.working(a.Kind)
 	ctx = r.startTrace(ctx, member, origin, a)
-	defer func() { diagnostic.End(ctx, Message(err)); r.complete(err) }()
+	defer func() {
+		if a.voice && errors.Is(err, music.ErrUnclaimed) {
+			diagnostic.Start(ctx, "output", "未接管", "保留原队列，不打断小爱")
+			diagnostic.Pass(ctx)
+			r.nativeUntil = r.now().Add(12 * time.Second)
+			err = nil
+		} else {
+			diagnostic.End(ctx, Message(err))
+		}
+		r.complete(err)
+	}()
 	if origin == "小爱语音" {
 		diagnostic.Note(ctx, "从小米识别到收到指令约 "+time.Duration(max(lag, 0)*int64(time.Millisecond)).String())
 	}
@@ -283,6 +301,7 @@ func (r *Room) perform(ctx context.Context, member string, a Action, origin stri
 			return err
 		}
 	}
+	a.voice = origin == "小爱语音"
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return r.apply(ctx, member, a, at)
@@ -310,11 +329,26 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		r.put(s, playing)
 		return nil
 	case "start":
-		if !slices.Contains([]string{"daily", "liked", "playlist", "artist", "named"}, a.Source) {
+		if !slices.Contains([]string{"daily", "liked", "playlist", "artist", "named", "mix"}, a.Source) {
 			return ErrInvalid
 		}
-		diagnostic.Start(ctx, "music", "读取网易云曲目", listNames[a.Source])
-		c, err := r.lib.Browse(ctx, member, a.Source, a.Query)
+		diagnostic.Start(ctx, "music", "读取平台曲目", listNames[a.Source])
+		var c music.Collection
+		var err error
+		if a.Source == "mix" {
+			if a.Value != 0 || a.Picked {
+				return ErrInvalid
+			}
+			c, err = r.newMix(ctx, member, a.Provider)
+			// The fresh batch is already randomized around its familiar opener.
+			a.Picked = true
+		} else {
+			c, err = music.Select(r.lib, a.Provider).Browse(ctx, member, a.Source, a.Query)
+		}
+		if a.voice && (err != nil || len(c.Songs) == 0) {
+			diagnostic.Warn(ctx, "该平台未返回可用的歌单")
+			return music.ErrUnclaimed
+		}
 		if err != nil {
 			return err
 		}
@@ -325,20 +359,24 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		if e != nil {
 			return e
 		}
-		if err = q.replace(c, member, index); err != nil {
+		if err = q.replace(c, member, index, a.voice); err != nil {
 			return err
 		}
 	case "play", "enqueue", "only":
 		var song music.Song
 		if a.Source == "request" {
 			var err error
-			song, err = music.Lookup(ctx, r.lib, member, a.Query, a.Artist)
+			if services, ok := r.lib.(*music.Services); a.voice && ok {
+				song, err = services.VoiceSong(ctx, member, a.Provider, music.Song{Title: a.Query, Artist: a.Artist})
+			} else {
+				song, err = music.Lookup(ctx, music.Select(r.lib, a.Provider), member, a.Query, a.Artist)
+			}
 			if err != nil {
 				return err
 			}
 		} else {
-			diagnostic.Start(ctx, "music", "读取歌曲详情", "网易云音乐")
-			c, err := r.lib.Browse(ctx, member, "song", a.Query)
+			diagnostic.Start(ctx, "music", "读取歌曲详情", music.PlatformLabel(a.Query))
+			c, err := music.Select(r.lib, a.Provider).Browse(ctx, member, "song", a.Query)
 			if err != nil {
 				return err
 			}
@@ -354,13 +392,14 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		diagnostic.Start(ctx, "input", "更新播放队列", labels[a.Kind])
 		elapsed := at.Sub(r.requestAt)
 		correcting = a.Kind != "enqueue" && !s.Ended && q.Current.Inserted && q.Current.Owner == member && !r.requestAt.IsZero() && elapsed >= 0 && elapsed <= correctionWindow
-		if !q.insert(Item{Song: song, Owner: member}, a.Kind, correcting) {
+		if !q.insert(Item{Song: song, Owner: member, Voice: a.voice}, a.Kind, correcting) {
 			s.Revision++
 			s.Position = r.Status().Position
 			r.put(s, playing)
 			return nil
 		}
 	case "next":
+		q.tuneMix(playing && s.Position < 45000)
 		if err := r.advance(ctx, q); err != nil {
 			return err
 		}
@@ -453,10 +492,13 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		s.Revision++
 	}
 	s.Ended = false
-	return r.play(ctx, s, playing, a.Kind, correcting)
+	return r.play(ctx, s, playing, a, correcting)
 }
 func (r *Room) advance(ctx context.Context, q *Queue) error {
 	q.nextRound()
+	if len(q.Next) == 0 && q.mixing() {
+		return r.refill(ctx, q)
+	}
 	if len(q.Next) == 0 && q.DailyFor != "" {
 		diagnostic.Start(ctx, "music", "衔接每日推荐", "单曲结束后自动续播")
 		c, err := r.lib.Browse(ctx, q.DailyFor, "daily", "")
@@ -469,16 +511,19 @@ func (r *Room) advance(ctx context.Context, q *Queue) error {
 	}
 	return q.forward()
 }
-func (r *Room) play(ctx context.Context, s Snapshot, replace bool, kind string, correcting bool) error {
+func (r *Room) play(ctx context.Context, s Snapshot, replace bool, a Action, correcting bool) error {
+	kind := a.Kind
 	canSkip := kind == "start" || kind == "next"
 	diagnostic.Song(ctx, s.Queue.Current.Song.Title, s.Queue.Current.Song.Artist)
 	if r.device == nil {
 		diagnostic.Start(ctx, "output", "模拟播放", "静音演示，未连接音箱")
 	}
 	if r.device != nil {
+		started := r.now()
 		for attempt := 0; ; attempt++ {
 			diagnostic.Song(ctx, s.Queue.Current.Song.Title, s.Queue.Current.Song.Artist)
-			delivery, err := r.device.Push(ctx, s.Queue.Current, s.Position, replace)
+			allowFallback := a.voice || kind == "next" && s.Queue.Current.Voice
+			delivery, err := r.push(ctx, &s, replace, allowFallback)
 			if err == nil {
 				s.Position = delivery.Offset
 				if delivery.Volume >= 0 {
@@ -495,8 +540,15 @@ func (r *Room) play(ctx context.Context, s Snapshot, replace bool, kind string, 
 				r.put(previous, false)
 				return err
 			}
-			unavailable := errors.Is(err, online.ErrRestricted) || errors.Is(err, online.ErrTrial) || errors.Is(err, online.ErrNoAudio)
-			if !canSkip || !unavailable || attempt >= 4 || len(s.Queue.Next) == 0 {
+			unavailable := unavailableAudio(err) || errors.Is(err, music.ErrUnclaimed)
+			// A voice list can contain a run of member-only tracks. Search
+			// through it without monopolising the room on a slow service.
+			limit := 5
+			if allowFallback {
+				limit = 12
+			}
+			if !canSkip || !unavailable || attempt+1 >= limit || len(s.Queue.Next) == 0 ||
+				ctx.Err() != nil || allowFallback && r.now().Sub(started) > 8*time.Second {
 				return err
 			}
 			diagnostic.Warn(ctx, "跳过不可播曲目 · "+Message(err))
@@ -505,6 +557,7 @@ func (r *Room) play(ctx context.Context, s Snapshot, replace bool, kind string, 
 			s.Position = 0
 		}
 	}
+	r.nativeUntil = time.Time{}
 	r.missed = 0
 	r.quiet = 0
 	r.lastReport = r.now()

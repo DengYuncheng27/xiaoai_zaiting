@@ -1,0 +1,69 @@
+/* The dialog is shared by every panel. Keep queue layout and motion local. */
+#sheet:has(#queue-view) #sheet-title{margin-right:0}
+.queue-count{margin-right:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+#queue-view .queue-header{margin-bottom:10px}
+#queue-view .destination svg{color:var(--green)}
+#queue-view .now-row{
+ position:sticky;top:0;z-index:1;
+ background:#e8f2e9;color:#195e46;box-shadow:0 0 0 6px var(--card)
+}
+#queue-view .now-row small{color:#4e665b}
+#queue-view .queue-changed .song-info{animation:new-title .24s var(--ease)}
+#queue-view .queue-changed img{animation:new-label .3s var(--ease)}
+#queue-view .end-mode[aria-checked=true] i{background:var(--green)}
+#queue-view .subhead{gap:7px;font-weight:600;color:#5d574e}
+#queue-view .subhead svg{flex:none}
+#queue-view .subhead small{margin-left:auto;font-weight:400}
+#up-next .subhead:first-child{margin-top:0}
+#up-next .song-row:has(+ .subhead){border-bottom-color:transparent}
+#queue-view .reserved{color:var(--green)}
+#queue-view[aria-busy=true] button{cursor:progress}
+#queue-view .queue-starting{color:var(--green)}
+#queue-view .queue-starting .mini{position:relative}
+#queue-view .queue-starting img{filter:brightness(.52)}
+#queue-view .queue-starting .mini::after{
+ content:"";position:absolute;inset:0;margin:auto;width:16px;height:16px;
+ border:2px solid white;border-right-color:transparent;border-radius:50%;animation:roll .8s linear infinite
+}
+#sheet:has(#queue-view) .inside{scroll-padding-block:84px 12px;scrollbar-width:thin}
+@media(max-width:710px),(max-height:510px) and (pointer:coarse){
+ #sheet:has(#queue-view){
+  margin:auto auto 0;width:min(100%,710px);max-width:none;max-height:87dvh;
+  border-radius:25px 25px 0 0;transition:translate .19s var(--ease)
+ }
+ #sheet.pulling-queue:has(#queue-view){transition:none}
+ #sheet:has(#queue-view) .panel-title{
+  position:relative;flex:none;gap:10px;padding:20px 18px 4px;
+  touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none
+ }
+ #sheet:has(#queue-view) .panel-title::before{
+  content:"";position:absolute;top:9px;left:calc(50% - 21px);width:42px;height:5px;
+  border-radius:9px;background:#d6d1c8
+ }
+ #sheet:has(#queue-view) .close{width:44px;height:44px;background:none}
+ #sheet:has(#queue-view) .inside{padding:0 18px max(20px,env(safe-area-inset-bottom));scroll-padding-top:72px}
+ #queue-view .queue-header{margin-bottom:8px}
+ #queue-mode{min-height:44px;padding:0 12px;font-size:13px}
+ #queue-view .now-row{gap:11px;padding:10px 14px 10px 10px}
+ #queue-view .end-mode{min-height:48px;padding:10px 3px}
+ #queue-view .queue-note{gap:8px;line-height:1.5}
+ #queue-view .queue-note svg{flex:none}
+ #queue-view .track{padding:9px 0;gap:11px}
+ #queue-view [data-remove]{min-height:44px;width:44px;color:var(--muted)}
+ #queue-view .song-row{gap:6px}
+ #queue-view .subhead{min-height:39px}
+}
+@media(max-width:355px){
+ #sheet:has(#queue-view) .inside{padding-inline:13px}
+ #queue-view .track,#queue-mode{gap:7px}
+ #queue-view .track .mini{height:38px;width:38px}
+ #queue-view .song-row{gap:2px}
+}
+@media(max-height:450px){
+ #sheet:has(#queue-view) .panel-title{padding-block:13px 0}
+ #queue-view .queue-header{margin-bottom:4px}
+ #queue-view .end-mode{min-height:44px;padding-block:8px}
+ #queue-view .subhead{min-height:32px}
+ #queue-view .now-row{position:static}
+ #sheet:has(#queue-view) .inside{scroll-padding-top:6px}
+}

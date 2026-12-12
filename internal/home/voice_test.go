@@ -21,7 +21,7 @@ func TestVoiceDoesNotReplay(t *testing.T) {
 	if take([]xiaomi.Record{prior}, t0) {
 		t.Fatal("replayed old request")
 	}
-	if a := v.take([]xiaomi.Record{prior, cmd}, t0); len(a) != 1 || a[0].action.Source != "daily" {
+	if a := v.take([]xiaomi.Record{prior, cmd}, t0); len(a) != 1 || a[0].action.Source != "mix" {
 		t.Fatal(a)
 	}
 	if take([]xiaomi.Record{cmd}, t0) {
@@ -55,7 +55,7 @@ func TestVoiceBookingsArriveInTheSamePoll(t *testing.T) {
 		record("second", "下一首放成都", 3),
 	}
 	turns := v.take(records, now)
-	if len(turns) != 3 || turns[0].action.Source != "daily" || turns[1].action.Query != "成都" || turns[2].action.Query != "稻香" || turns[1].stamp >= turns[2].stamp {
+	if len(turns) != 3 || turns[0].action.Source != "mix" || turns[1].action.Query != "成都" || turns[2].action.Query != "稻香" || turns[1].stamp >= turns[2].stamp {
 		t.Fatal("lost or reordered bookings", turns)
 	}
 	if len(v.take(records, now)) != 0 {
@@ -72,7 +72,7 @@ func TestVoiceBookingsArriveInTheSamePoll(t *testing.T) {
 		}
 	}
 	queue := room.Snapshot().Queue
-	if queue.Current.Song.Title != "日落大道" || len(queue.Next) < 3 || queue.Next[0].Song.Title != "成都" || queue.Next[1].Song.Title != "稻香" || queue.Next[2].Song.Title != "晚风" {
+	if queue.Current.From != "随便听听" || queue.Current.Fresh || len(queue.Next) < 3 || queue.Next[0].Song.Title != "成都" || queue.Next[1].Song.Title != "稻香" || queue.Next[2].From != "随便听听" {
 		t.Fatal("bookings did not precede the playlist")
 	}
 	for _, tt := range []struct {

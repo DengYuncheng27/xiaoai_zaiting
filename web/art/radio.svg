@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 480 340" width="480" height="340">
+ <defs>
+  <linearGradient id="enamel" x1=".1" y1="0" x2=".15" y2="1">
+   <stop stop-color="#ffaf67"/><stop offset=".054" stop-color="#f06b34"/>
+   <stop offset=".18" stop-color="#d74120"/><stop offset=".6" stop-color="#bc321b"/>
+   <stop offset=".93" stop-color="#992918"/><stop offset="1" stop-color="#731f15"/>
+  </linearGradient>
+  <linearGradient id="face" x2=".38" y2="1">
+   <stop stop-color="#fff8dc"/><stop offset=".44" stop-color="#ffedc7"/><stop offset="1" stop-color="#e3b97e"/>
+  </linearGradient>
+  <linearGradient id="rim" x1=".28" y1="0" x2=".7" y2="1">
+   <stop stop-color="#a56338"/><stop offset=".09" stop-color="#ffdf94"/><stop offset=".18" stop-color="#fff9d7"/>
+   <stop offset=".38" stop-color="#deb578"/><stop offset=".56" stop-color="#a56031"/>
+   <stop offset=".82" stop-color="#f4cd8e"/><stop offset=".91" stop-color="#ffecc0"/><stop offset="1" stop-color="#aa6737"/>
+  </linearGradient>
+  <linearGradient id="chrome">
+   <stop stop-color="#493529"/><stop offset=".16" stop-color="#ca9968"/>
+   <stop offset=".36" stop-color="#fff5d4"/><stop offset=".54" stop-color="#efdbab"/>
+   <stop offset=".77" stop-color="#9c693e"/><stop offset="1" stop-color="#473024"/>
+  </linearGradient>
+  <linearGradient id="leather" x2="0" y2="1">
+   <stop stop-color="#bc6940"/><stop offset=".18" stop-color="#904126"/>
+   <stop offset=".7" stop-color="#6d2b1b"/><stop offset="1" stop-color="#3d2119"/>
+  </linearGradient>
+  <linearGradient id="tuner" x2="0" y2="1">
+   <stop stop-color="#0e191a"/><stop offset=".29" stop-color="#263433"/><stop offset="1" stop-color="#384743"/>
+  </linearGradient>
+  <radialGradient id="shade">
+   <stop stop-color="#4e2117" stop-opacity=".84"/><stop offset=".67" stop-color="#682915" stop-opacity=".48"/>
+   <stop offset="1" stop-color="#a2471f" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="edge">
+   <stop offset=".66" stop-color="#613d24" stop-opacity="0"/><stop offset="1" stop-color="#321b10" stop-opacity=".78"/>
+  </radialGradient>
+  <pattern id="cloth" width="6.8" height="7.85" patternUnits="userSpaceOnUse">
+   <path d="M0 0h6.8v7.85H0z" fill="#93613a"/>
+   <path d="M0 .9h6.8M0 4.8h6.8" stroke="#ffdb94" stroke-width=".8"/>
+   <path d="M0 0v8M3.4 0v8" stroke="#ddb572" stroke-width="1.2"/>
+   <g fill="#39241a" stroke="#72472b" stroke-width=".5">
+    <circle cx="1.8" cy="2.5" r="1.9"/><circle cx="5.2" cy="6.4" r="1.9"/>
+   </g>
+  </pattern>
+  <pattern id="ticks" width="6.5" height="12" patternUnits="userSpaceOnUse">
+   <path stroke="#f7d49c" stroke-width="1" d="M0 0v12m3.25-12v5"/>
+  </pattern>
+  <g id="knob">
+   <ellipse cx="4" cy="5" rx="33" ry="33" fill="#653215" opacity=".25"/>
+   <circle r="32" fill="#633e22"/>
+   <circle r="31" fill="url(#rim)"/>
+   <circle r="27" fill="#61371e" stroke="#edd7a8" stroke-width="1.5"/>
+   <circle r="25" fill="url(#rim)" stroke="#94603c" stroke-width="3" stroke-dasharray="1 2.2"/>
+   <circle r="21" fill="url(#face)" stroke="#ffefc8" stroke-width="2"/>
+   <path d="M0-20v10" stroke="#8f2c18" stroke-width="3" stroke-linecap="round"/>
+  </g>
+ </defs>
+ <!-- Table shadow, feet, telescoping aerial and stitched carrying strap. -->
+ <ellipse cx="243" cy="307" rx="239" ry="28" fill="url(#shade)"/>
+ <ellipse cx="232" cy="306" rx="208" ry="13" fill="url(#shade)"/>
+ <path fill="#3a2218" d="M64 297h53l-4 12H69zM348 297h54l-5 12h-45z"/>
+ <g transform="translate(364 99) rotate(46)">
+  <rect x="-2.6" y="-124" width="5.2" height="120" fill="url(#chrome)"/>
+  <rect x="-3.6" y="-70" width="7.2" height="70" fill="url(#chrome)"/>
+  <rect x="-4.3" y="-73" width="8.6" height="5" rx="1" fill="url(#chrome)"/>
+  <rect x="-4" y="-127" width="8" height="9" rx="2" fill="url(#chrome)"/>
+  <circle cy="-127" r="4.6" fill="#68402b"/>
+ </g>
+ <path d="M355 105V88q0-8 10-8t10 8v17z" fill="url(#chrome)"/>
+ <path d="M100 104V75q0-25 25-25h191q25 0 25 25v29" fill="none" stroke="#60361f" stroke-width="15"/>
+ <path d="M100 100V73q0-24 25-24h191q25 0 25 24v27" fill="none" stroke="url(#chrome)" stroke-width="12"/>
+ <rect x="119" y="38" width="203" height="23" rx="8" fill="url(#leather)" stroke="#542818" stroke-width="1.8"/>
+ <path d="M129 43h182" fill="none" stroke="#ebad78" stroke-dasharray="4 3" opacity=".8"/>
+ <path d="M87 99V85q0-4 4-4h18q4 0 4 4v14zM328 99V85q0-4 4-4h18q4 0 4 4v14z" fill="url(#rim)" stroke="#81462c"/>
+ <!-- Rounded Bakelite shell and inset ivory face. -->
+ <rect x="29" y="90" width="422" height="212" rx="32" fill="#7c2918" stroke="#73301f" stroke-width="2"/>
+ <rect x="24" y="89" width="420" height="212" rx="32" fill="url(#enamel)" stroke="#973717" stroke-width="1.6"/>
+ <path d="M29 120q4-26 29-26h350q22 0 29 18" fill="none" stroke="#ffd594" stroke-width="2.8" opacity=".76"/>
+ <rect x="38" y="104" width="390" height="181" rx="22" fill="#7d2a14" stroke="#ef8751" stroke-width="2.2"/>
+ <rect x="41" y="107" width="384" height="175" rx="20" fill="url(#rim)"/>
+ <rect x="45" y="111" width="376" height="167" rx="17" fill="url(#face)" stroke="#93552c" stroke-width="1.5"/>
+ <path d="M49 133q0-18 19-18h328q19 0 20 18" fill="none" stroke="#fffadf" opacity=".78" stroke-width="2"/>
+ <!-- Brass-rimmed woven speaker. -->
+ <circle cx="142" cy="195" r="78" fill="url(#rim)" stroke="#b07943" stroke-width="1.4"/>
+ <circle cx="142" cy="195" r="72" fill="url(#cloth)" stroke="#673e24" stroke-width="3"/>
+ <circle cx="142" cy="195" r="71.7" fill="url(#edge)"/>
+ <circle cx="142" cy="195" r="75" fill="none" stroke="#ffedb8" stroke-width="1.5"/>
+ <path d="M231 128v134" stroke="#ad7541" opacity=".6"/>
+ <path d="M233 128v134" stroke="#fff8d7"/>
+ <!-- Analog dial, tuning marker, pilot light and knurled knobs. -->
+ <rect x="244" y="126" width="162" height="65" rx="9" fill="url(#rim)" stroke="#9e6836"/>
+ <rect x="248" y="130" width="154" height="57" rx="5" fill="url(#tuner)" stroke="#52351f" stroke-width="2"/>
+ <path d="M253 131h64l-24 54h-40q-4 0-4-4v-46q0-4 4-4" fill="#fff9db" opacity=".09"/>
+ <path fill="url(#ticks)" d="M258 151h133v9H258z"/>
+ <path stroke="#e9c185" stroke-width="1.2" d="M258 149.8h133M258 162h133"/>
+ <g font-family="Arial,sans-serif" font-size="9" font-weight="bold" fill="#ffe4ad" text-anchor="middle">
+  <text x="262" y="146">88</text><text x="287" y="146">92</text><text x="312" y="146">96</text>
+  <text x="337" y="146">100</text><text x="362" y="146">104</text><text x="387" y="146">108</text>
+  <text x="331" y="178" letter-spacing="2.8" font-size="11">ZAITING</text>
+ </g>
+ <path d="M347 132v34" stroke="#ff592d" stroke-width="2.5"/>
+ <circle cx="274" cy="168" r="4.5" fill="#ac3517" stroke="#311e12" stroke-width="1.5"/>
+ <use xlink:href="#knob" transform="translate(283 232) rotate(-26)"/>
+ <use xlink:href="#knob" transform="translate(367 232) rotate(38)"/>
+ <path stroke="#986438" stroke-linecap="round" stroke-width="2" d="M248 232h-3m76 0h-3m-35-35v-2m-25 12-2-2m52 2 2-2M332 232h-3m76 0h-3m-35-35v-2m-25 12-2-2m52 2 2-2"/>
+</svg>

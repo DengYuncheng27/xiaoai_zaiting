@@ -84,7 +84,7 @@ func finish(t *testing.T, r *Room, clock *time.Time) {
 }
 func TestDailyRequestQueue(t *testing.T) {
 	r, now := demo(t)
-	say(t, r, "小爱同学，随便放点音乐。")
+	say(t, r, "小爱同学，播放每日推荐。")
 	current(t, r, "日落大道")
 	say(t, r, "播放邓紫棋的泡沫")
 	current(t, r, "泡沫")
@@ -135,7 +135,7 @@ func TestPersonalRequests(t *testing.T) {
 }
 func TestOriginalNextDedup(t *testing.T) {
 	r, now := demo(t)
-	say(t, r, "放点音乐")
+	say(t, r, "播放每日推荐")
 	say(t, r, "播放晚风")
 	finish(t, r, now)
 	current(t, r, "旅行的意义")
@@ -146,7 +146,7 @@ func TestLongPauseAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	say(t, r, "放点音乐")
+	say(t, r, "播放每日推荐")
 	if err := r.Do(t.Context(), "mei", Action{Kind: "seek", Value: 131000}); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestIndependentUsersAndSpeakers(t *testing.T) {
 	r, _ := demo(t)
 	second, _ := demo(t)
 	say(t, r, "播放我喜欢的音乐")
-	say(t, second, "放点音乐")
+	say(t, second, "播放每日推荐")
 	if err := r.Do(t.Context(), "other", Action{Kind: "play", Query: "2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestDeliveryFailureNeverPretendsToPlay(t *testing.T) {
 		t.Fatal("fake playing")
 	}
 	d.err = nil
-	say(t, r, "放点音乐")
+	say(t, r, "播放每日推荐")
 	*now = now.Add(4*time.Minute + 23*time.Second)
 	r.Tick(t.Context())
 	current(t, r, "旅行的意义") // 晚风 is a trial
@@ -252,7 +252,7 @@ func TestMetadataLessFinish(t *testing.T) {
 	r, now := demo(t)
 	d := &dummy{status: Feedback{Paused: true, Position: -1}}
 	r.device = d
-	say(t, r, "放点音乐")
+	say(t, r, "播放每日推荐")
 	finish(t, r, now)
 	current(t, r, "旅行的意义")
 	if !r.Status().Estimated {

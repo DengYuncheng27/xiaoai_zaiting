@@ -3,7 +3,6 @@ package home
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 	"zaiting/internal/auth"
@@ -34,7 +33,7 @@ func (a *App) localAPI(w http.ResponseWriter, r *http.Request, u profile, sessio
 	}
 	ctx := r.Context()
 	path := strings.TrimPrefix(r.URL.Path, "/api/local/")
-	if !a.cfg.Demo && !a.members.music.Linked() {
+	if !a.cfg.Demo && a.services.Default() == "" {
 		return nil, 403, online.ErrNotSigned
 	}
 	if r.Method == "GET" || r.Method == "HEAD" {
@@ -68,6 +67,24 @@ func (a *App) localAPI(w http.ResponseWriter, r *http.Request, u profile, sessio
 func (a *App) localPost(r *http.Request, u profile, session, path string) (object, int, error) {
 	ctx := r.Context()
 	switch path {
+	case "mix":
+		var input struct {
+			Provider string   `json:"provider"`
+			Recent   []string `json:"recent"`
+		}
+		if decode(r, &input) != nil || len(input.Recent) > 50 {
+			return nil, 400, player.ErrInvalid
+		}
+		for _, id := range input.Recent {
+			if _, _, e := music.SplitID(id); e != nil {
+				return nil, 400, player.ErrInvalid
+			}
+		}
+		list, err := music.Mix(ctx, a.lib, u.ID, input.Provider, input.Recent)
+		if err != nil {
+			return nil, 400, err
+		}
+		return object{"list": list}, 200, nil
 	case "interpret":
 		var input struct {
 			Phrase string `json:"phrase"`
@@ -80,7 +97,7 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 			return nil, 400, err
 		}
 		if act.Source == "request" {
-			song, err := music.Lookup(ctx, a.lib, u.ID, act.Query, act.Artist)
+			song, err := music.Lookup(ctx, music.Select(a.lib, act.Provider), u.ID, act.Query, act.Artist)
 			if err != nil {
 				return nil, 400, err
 			}
@@ -95,8 +112,8 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 		if decode(r, &in) != nil || len(in.Tab) < 10 || len(in.Tab) > 64 {
 			return nil, 400, player.ErrInvalid
 		}
-		id, err := strconv.ParseInt(in.ID, 10, 64)
-		if err != nil || id < 1 || strconv.FormatInt(id, 10) != in.ID {
+		provider, _, err := music.SplitID(in.ID)
+		if err != nil || a.cfg.Demo && provider != music.NetEase {
 			return nil, 400, player.ErrInvalid
 		}
 		if a.cfg.Demo {
@@ -111,10 +128,13 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 		case <-ctx.Done():
 			return nil, 408, ctx.Err()
 		}
-		n := a.members.music
+		n := a.services.Provider(provider)
+		if n == nil {
+			return nil, 400, music.ErrProvider
+		}
 		stamp := n.Account().LinkedMS
-		diagnostic.Start(ctx, "music", "获取完整播放权限", "网易云音乐")
-		raw, err := n.Resolve(ctx, music.Song{ID: in.ID})
+		diagnostic.Start(ctx, "music", "获取完整播放权限", n.Label())
+		raw, err := a.services.Resolve(ctx, music.Song{ID: in.ID})
 		if err != nil {
 			if errors.Is(err, online.ErrNoAudio) || errors.Is(err, online.ErrRestricted) || errors.Is(err, online.ErrTrial) {
 				return nil, 422, err
@@ -135,11 +155,11 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 			clip.Close()
 			return nil, 401, errors.New("请先登录家庭账号")
 		}
-		if !n.Linked() || stamp != n.Account().LinkedMS || ctx.Err() != nil {
+		if current := n.Account(); !current.Linked || current.Expired || stamp != current.LinkedMS || ctx.Err() != nil {
 			clip.Close()
 			return nil, 403, online.ErrNotSigned
 		}
-		return object{"path": a.browsers.Add(u.ID, session, in.Tab, clip)}, 200, nil
+		return object{"path": a.browsers.AddFrom(u.ID, session, in.Tab, provider, clip)}, 200, nil
 	}
 	return nil, 404, player.ErrInvalid
 }

@@ -15,14 +15,15 @@ import (
 // NeteaseList is a 网易云 playlist as it stands there. Its songs are saved the way a search
 // would save them, so they play by the same path.
 type NeteaseList struct {
-	ID    string  `json:"id"`
-	Name  string  `json:"name"`
-	Cover string  `json:"cover,omitempty"` // NetCover ID
-	Count int     `json:"count"`
-	Liked bool    `json:"liked,omitempty"` // the account's 我喜欢的音乐
-	Owner string  `json:"owner,omitempty"`
-	Mine  bool    `json:"mine,omitempty"` // made by the account, not followed by it
-	Songs []Saved `json:"-"`
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Cover    string  `json:"cover,omitempty"` // NetCover ID
+	Count    int     `json:"count"`
+	Liked    bool    `json:"liked,omitempty"` // the account's 我喜欢的音乐
+	Owner    string  `json:"owner,omitempty"`
+	Mine     bool    `json:"mine,omitempty"`     // made by the account, not followed by it
+	Editable bool    `json:"editable,omitempty"` // verified ordinary playlist of this account
+	Songs    []Saved `json:"-"`
 }
 
 // Errors for people.
@@ -241,6 +242,7 @@ func (n *Netease) MyPlaylists(ctx context.Context) ([]NeteaseList, error) {
 		return nil, ErrNotSigned
 	}
 	var me struct {
+		Code    int `json:"code"`
 		Profile *struct {
 			ID int64 `json:"userId"`
 		} `json:"profile"`
@@ -248,7 +250,10 @@ func (n *Netease) MyPlaylists(ctx context.Context) ([]NeteaseList, error) {
 	if _, err := n.post(ctx, "/api/nuser/account/get", url.Values{}, cookie, &me); err != nil {
 		return nil, err
 	}
-	if me.Profile == nil {
+	if me.Code != 0 && me.Code != 200 && me.Code != 301 && me.Code != 401 {
+		return nil, httpError(me.Code)
+	}
+	if me.Profile == nil || me.Code == 301 || me.Code == 401 {
 		account.mu.Lock()
 		if account.ses.Cookie == cookie {
 			account.ses.Expired = true
@@ -257,26 +262,50 @@ func (n *Netease) MyPlaylists(ctx context.Context) ([]NeteaseList, error) {
 		account.mu.Unlock()
 		return nil, errors.New("网易云登录已过期，请管理员在家庭设置中重新扫码")
 	}
-	uid := strconv.FormatInt(me.Profile.ID, 10)
+	return n.playlists(ctx, cookie, strconv.FormatInt(me.Profile.ID, 10))
+}
+
+func (n *Netease) playlists(ctx context.Context, cookie, uid string) ([]NeteaseList, error) {
 	var r struct {
+		Code     int `json:"code"`
 		Playlist []struct {
 			ID          int64  `json:"id"`
+			UserID      int64  `json:"userId"`
 			Name        text   `json:"name"`
 			Cover       string `json:"coverImgUrl"`
 			Count       int    `json:"trackCount"`
-			SpecialType int    `json:"specialType"`
+			SpecialType *int   `json:"specialType"`
 			Subscribed  bool   `json:"subscribed"`
 			Creator     *struct {
-				Name string `json:"nickname"`
+				UserID int64  `json:"userId"`
+				Name   string `json:"nickname"`
 			} `json:"creator"`
 		} `json:"playlist"`
 	}
 	if _, err := n.post(ctx, "/api/user/playlist", url.Values{"uid": {uid}, "limit": {"1000"}, "offset": {"0"}}, cookie, &r); err != nil {
 		return nil, err
 	}
+	if n.cookie() != cookie || r.Code == 301 || r.Code == 401 {
+		return nil, ErrNotSigned
+	}
+	if r.Code != 0 && r.Code != 200 {
+		return nil, httpError(r.Code)
+	}
 	out := []NeteaseList{}
 	for _, p := range r.Playlist {
-		l := NeteaseList{ID: strconv.FormatInt(p.ID, 10), Name: unesc(p.Name), Count: p.Count, Liked: p.SpecialType == 5, Mine: !p.Subscribed}
+		l := NeteaseList{ID: strconv.FormatInt(p.ID, 10), Name: unesc(p.Name), Count: p.Count, Liked: p.SpecialType != nil && *p.SpecialType == 5, Mine: !p.Subscribed}
+		// Missing subscription metadata used to suffice for display. Writes
+		// need an explicit owner and an ordinary (not special) playlist.
+		owner := p.UserID
+		if p.Creator != nil && p.Creator.UserID != 0 {
+			if owner == 0 || owner == p.Creator.UserID {
+				owner = p.Creator.UserID
+			} else {
+				owner = 0
+			}
+		}
+		l.Editable = r.Code == 200 && l.Mine && p.SpecialType != nil && *p.SpecialType == 0 &&
+			p.ID > 0 && owner > 0 && strconv.FormatInt(owner, 10) == uid
 		if p.Cover != "" {
 			l.Cover = CoverID(https(p.Cover) + "?param=300y300")
 		}

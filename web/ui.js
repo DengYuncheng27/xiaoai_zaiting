@@ -76,7 +76,6 @@ export function panel(title,body,onClose) {
   parent.nodes=null
   if(!notice.hidden)sheet.append(notice)
   $('.inside',sheet).classList.add('returning')
-  sheet.dispatchEvent(new Event('panelrestore'))
   $('.inside',sheet).scrollTop=parent.scroll
   if(parent.focus?.isConnected)parent.focus.focus({preventScroll:true})
  })

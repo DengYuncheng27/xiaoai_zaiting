@@ -2,6 +2,7 @@ package player
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"unicode"
 	"zaiting/internal/intent"
@@ -10,7 +11,9 @@ import (
 // Action is shared by the web remote and the voice listener. A client
 // never supplies the account, audio URL, song metadata, or speaker credentials.
 type Action struct {
+	voice    bool   // set only by the Xiaomi listener, never accepted from the web
 	Kind     string `json:"kind"`
+	Provider string `json:"provider,omitempty"`
 	Source   string `json:"source,omitempty"`
 	Query    string `json:"query,omitempty"`
 	Artist   string `json:"artist,omitempty"`
@@ -29,9 +32,28 @@ var (
 	ErrInvalid      = errors.New("无效的操作")
 )
 
+// Bind the platform only in the command prefix. A title or artist can
+// contain a platform name, so never remove arbitrary words from the query.
+var platformPrefix = regexp.MustCompile(`(?i)^(下一首|接下来|下首|只)?\s*(播放|放|听|我想听|我要听|来一首|点一首|插播)?\s*(?:用|通过|在|从)?\s*(Q\s*Q\s*音乐|扣扣音乐|网易云音乐|网易云)\s*(?:上面|里面|上|里)?的?\s*(.+)$`)
+
 func Interpret(phrase string) (Action, error) {
 	q := strings.TrimSpace(strings.TrimFunc(phrase, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSpace(r) }))
 	q = strings.TrimSpace(strings.TrimLeft(strings.TrimPrefix(q, "小爱同学"), " ，,。"))
+	var provider string
+	if m := platformPrefix.FindStringSubmatch(q); m != nil {
+		provider = "qq"
+		if strings.HasPrefix(m[3], "网易云") {
+			provider = "netease"
+		}
+		q = m[1] + m[2] + m[4]
+	}
+	a, err := interpret(q)
+	if err == nil && a.Source != "" {
+		a.Provider = provider
+	}
+	return a, err
+}
+func interpret(q string) (Action, error) {
 	tight := strings.Join(strings.Fields(q), "")
 	switch tight {
 	case "单曲循环", "开启单曲循环", "打开单曲循环", "循环播放这首歌", "循环播放这首", "重复播放这首歌":
@@ -42,9 +64,11 @@ func Interpret(phrase string) (Action, error) {
 		return Action{Kind: "mode", Query: Order}, nil
 	case "随机播放", "打开随机播放", "开启随机播放", "打乱播放", "随机播放列表":
 		return Action{Kind: "mode", Query: Shuffle}, nil
-	case "播放每日推荐", "放每日推荐", "每日推荐", "来点音乐", "来点歌", "放点歌", "听点音乐", "来点儿音乐", "随便播点音乐", "随便来点音乐", "随便放点儿音乐", "随便放点音乐", "放点音乐", "随机放点歌", "来首歌", "放首歌", "放音乐", "播放音乐", "播放网易云每日推荐", "播放今天的推荐":
+	case "播放每日推荐", "放每日推荐", "每日推荐", "播放网易云每日推荐", "播放今天的推荐", "听每日推荐", "播放日推", "听日推", "日推":
 		return Action{Kind: "start", Source: "daily"}, nil
-	case "我喜欢的音乐", "播放我的喜欢", "播放我喜欢的歌", "播放我喜欢的音乐", "播放我的红心歌单", "放我的红心歌单", "播放红心歌单", "播放网易云我喜欢的音乐":
+	case "随便听听", "随便听", "随便播", "随便播播", "播放随便听听", "随便来点歌", "随便播点歌", "放点歌听听", "随便放点歌", "随便放首歌", "随便放点歌听听", "随便放点音乐听听", "来点音乐", "来点歌", "放点歌", "听点音乐", "来点儿音乐", "随便播点音乐", "随便来点音乐", "随便放点儿音乐", "随便放点音乐", "放点音乐", "随机放点歌", "来首歌", "放首歌", "放音乐", "播放音乐":
+		return Action{Kind: "start", Source: "mix"}, nil
+	case "我喜欢的音乐", "我喜欢的歌", "播放我喜欢", "播放我的喜欢", "播放我喜欢的歌", "播放我喜欢的音乐", "播放我的红心歌单", "放我的红心歌单", "播放红心歌单", "播放网易云我喜欢的音乐":
 		return Action{Kind: "start", Source: "liked"}, nil
 	case "只播放这一首", "只放这一首", "就听这一首", "只听这一首", "播完这首就停", "播完这首停止", "听完这首就停", "放完这首就停":
 		return Action{Kind: "finish", Value: 1}, nil
@@ -77,7 +101,7 @@ func Interpret(phrase string) (Action, error) {
 		return Action{Kind: in.Control}, nil
 	case intent.KindRandom:
 		if mode == "play" {
-			return Action{Kind: "start", Source: "daily"}, nil
+			return Action{Kind: "start", Source: "mix"}, nil
 		}
 	case intent.KindArtist:
 		return Action{Kind: "start", Source: "artist", Query: in.Artist}, nil

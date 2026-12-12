@@ -23,9 +23,10 @@ type Netease struct {
 	File   string // where the session is kept, 0600; empty: nowhere
 	Base   string // endpoint override for tests
 
-	mu  sync.Mutex
-	ses neteaseSession
-	key string // the QR login in progress
+	mu        sync.Mutex
+	ses       neteaseSession
+	key       string         // the QR login in progress
+	discovery discoveryCache // session-scoped, never persisted
 }
 
 type neteaseSession struct {
@@ -37,7 +38,9 @@ type neteaseSession struct {
 }
 
 // NeteaseAccount is what may be shown of the signed-in account.
-type NeteaseAccount struct {
+// Account contains only the displayable status of a household music login.
+type NeteaseAccount = Account
+type Account struct {
 	Linked   bool   `json:"linked"`
 	Name     string `json:"name,omitempty"`
 	VIP      bool   `json:"vip"`
@@ -333,6 +336,7 @@ func (n *Netease) QR(ctx context.Context) (string, error) {
 	}
 	was := n.ses
 	n.key = ""
+	n.discovery = discoveryCache{}
 	n.ses = neteaseSession{Cookie: cookie, LinkedMS: time.Now().UnixMilli()}
 	err = n.save()
 	if err != nil {
@@ -417,6 +421,7 @@ func (n *Netease) Logout(_ context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	previous := n.ses
+	n.discovery = discoveryCache{}
 	n.ses, n.key = neteaseSession{}, ""
 	if err := n.save(); err != nil {
 		n.ses = previous

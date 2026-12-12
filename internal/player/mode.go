@@ -172,7 +172,7 @@ func (q *Queue) nextRound() {
 	}
 	q.Promoted = nil
 	q.Next = slices.Clone(q.Base)
-	if q.Mode != Shuffle && len(q.Next) > 1 && q.Current.Inserted && q.Next[0].Song.ID == q.Current.Song.ID {
+	if q.Mode != Shuffle && len(q.Next) > 1 && q.Current.Inserted && q.Current.matches(q.Next[0].Song) {
 		q.Next = q.Next[1:]
 	}
 	if q.Mode == Shuffle {

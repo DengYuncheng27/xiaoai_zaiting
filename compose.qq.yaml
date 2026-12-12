@@ -1,0 +1,13 @@
+# Optional addition to compose.yaml. The adapter is never published on the LAN.
+services:
+  zaiting-qq:
+    build: ./providers/qq
+    image: zaiting-qq:local
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - qq_state:/state
+volumes:
+  qq_state:

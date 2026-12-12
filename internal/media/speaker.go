@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"zaiting/internal/diagnostic"
+	"zaiting/internal/music"
 	"zaiting/internal/player"
 	"zaiting/internal/xiaomi"
 )
@@ -64,13 +65,23 @@ func (s *Speaker) Report(ctx context.Context) (player.Feedback, error) {
 		return player.Feedback{}, ErrMi
 	}
 	pos := p.Position
-	if pos >= 0 {
+	// A playing stream at zero has not reported any elapsed audio yet.
+	// Adding the seek offset would make every such poll a positive sample,
+	// repeatedly rewinding the room clock to the start of the new stream.
+	// A pause at the first frame, on the other hand, has a valid position.
+	if pos == 0 && p.Playing() && s.offset > 0 {
+		pos = -1
+	} else if pos >= 0 {
 		pos += s.offset
 	}
-	return player.Feedback{
+	report := player.Feedback{
 		Playing: p.Playing(), Paused: p.Status == xiaomi.PlayPaused, Foreign: s.foreign(p),
 		Sent: s.active != nil && s.active.fullySent(), Volume: p.Volume, Position: pos,
-	}, nil
+	}
+	if report.Sent && s.active.duration != nil {
+		report.AudioMS = s.active.duration()
+	}
+	return report, nil
 }
 func (s *Speaker) Release() {
 	if s.active != nil {
@@ -132,14 +143,16 @@ func (s *Speaker) retry(ctx context.Context, l *Lease) error {
 	return nil
 }
 func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bool) (player.Delivery, error) {
-	result := player.Delivery{Volume: -1}
+	// No Xiaomi request is allowed until both the URL and MP3 have
+	// been verified. Only failures in this phase allow another source.
+	result := player.Delivery{Volume: -1, SourceFailed: true}
 	var c *Clip
 	reuse := s.active != nil && s.current.Owner == it.Owner && s.current.Song.ID == it.Song.ID && s.active.clip.Healthy()
 	if reuse {
 		diagnostic.Start(ctx, "music", "复用当前音频", "使用内存缓冲")
 		c = s.active.clip
 	} else {
-		diagnostic.Start(ctx, "music", "获取完整播放权限", "网易云音乐")
+		diagnostic.Start(ctx, "music", "获取完整播放权限", music.PlatformLabel(it.Song.ID))
 		raw, err := s.resolve(ctx, it)
 		if err != nil {
 			return result, err
@@ -166,7 +179,15 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 	if ms > 0 {
 		diagnostic.Note(ctx, "从 "+(time.Duration(offset)*time.Millisecond).String()+" 开始")
 	}
-	lease := s.hub.Publish(c, start)
+	var tail []byte
+	if strings.EqualFold(s.model, "QH2P") {
+		tail = silentFrames(c)
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	result.SourceFailed = false
+	lease := s.hub.publish(c, start, tail)
 	defer func() {
 		if !committed {
 			lease.Drop()
@@ -239,7 +260,7 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 			result.Volume = p.Volume
 			result.Offset = offset
 			result.Duration = it.Song.DurationMS
-			if result.Duration <= 0 && p.Duration > 0 {
+			if result.Duration <= 0 && p.Duration > 0 && len(tail) == 0 {
 				result.Duration = offset + p.Duration
 			}
 			return result, nil

@@ -1,0 +1,61 @@
+/* Part of the navigation bar on both pages. Keep the input mounted while
+   results change so that composition and selection survive a repaint. */
+.utilities .search,.search-output{display:none}
+.finder{display:flex;align-items:center;gap:8px;margin-left:auto;min-width:0;flex:0 1 clamp(300px,29vw,396px)}
+.finder button{flex:none;display:grid;place-items:center;width:44px;height:44px}
+.find-box,.phrase{background:linear-gradient(115deg,#fffdfaba,#fbeee5b0);border:1px solid #77462621;border-radius:14px;color:#685e55}
+.find-box{min-width:0;flex:1;display:flex;align-items:center;height:44px;padding-left:14px;gap:9px;transition:background .2s,border-color .2s,box-shadow .2s}
+.find-box>svg{flex:none}
+.find-box:focus-within{background:#fffefa;border-color:#c6664799;box-shadow:0 0 0 3px #eb5c2012;color:var(--accent)}
+#keyword{min-width:0;flex:1;background:none;border:0;border-radius:0;min-height:42px;height:42px;padding:0;font-size:15px;color:var(--ink);outline:none;appearance:none}
+#keyword::placeholder{color:#786f66}
+#keyword::-webkit-search-cancel-button{display:none}
+.find-box kbd{font:13px system-ui;width:21px;height:22px;flex:none;display:grid;place-items:center;border:1px solid #73533224;border-radius:6px;color:#796c61;margin-right:11px}
+.find-box:focus-within kbd,.find-box:has(.find-clear:not([hidden])) kbd{display:none}
+.finder .find-clear{color:#736a61;border-radius:50%}
+.finder .phrase[aria-pressed=true]{background:var(--peach);color:var(--accent);border-color:#e44b275c}
+.finder .send-phrase{width:auto;color:white;background:var(--accent);font-size:14px;font-weight:600;padding-inline:14px}
+.finder .send-phrase:hover:enabled{background:#b63319}
+.finder .find-back{display:none}
+.find-back svg{transform:rotate(180deg)}
+.find-heading{display:flex;align-items:center;gap:12px;padding:10px 0 16px;border-bottom:1px solid var(--line)}
+.find-heading h2{font-size:26px}
+.find-heading small{white-space:nowrap}
+.find-heading+p{margin:20px 0 12px;overflow-wrap:anywhere}
+.play-artist,.search-output{color:var(--accent);align-items:center;gap:7px;min-height:44px;padding:0 11px}
+.search-output{margin-left:auto;min-width:0;font-size:14px;color:var(--ink);max-width:44%}
+.search-output svg,.play-artist svg{flex:none}
+.play-artist{display:flex;font-weight:600;background:var(--peach);margin:14px 0 6px}
+.examples{display:flex;gap:9px;flex-wrap:wrap}
+.examples button{min-height:44px;font-weight:500}
+@media(min-width:821px) and (max-width:1020px){
+ .top{gap:16px}
+ .pages{gap:8px}
+ .finder{gap:5px;min-width:200px}
+ .find-box kbd{display:none}
+ .find-box{gap:6px;padding-left:10px}
+ .room bdi{max-width:12vw}
+}
+@media(max-width:820px){
+ .top{gap:10px}
+ .utilities{margin-left:auto;flex-shrink:1}
+ .utilities .search,.search-output{display:flex}
+ .top:not(.finding) .finder,.top.finding .brand,.top.finding .utilities,.find-box kbd{display:none}
+ .top.finding .finder{flex:1;gap:6px;margin:0}
+ .finder .find-back{display:grid;margin-left:-10px}
+ #keyword{font-size:16px}
+ .find-heading{gap:8px;padding:0 0 6px;min-height:50px}
+ .find-heading h2{font-size:21px}
+ .search-output{padding:0 3px}
+ #library.finding .categories{display:none}
+ #library.finding .shelf{grid-template-columns:100%}
+}
+@media(max-width:500px){
+ .find-box{padding-left:10px;gap:6px}
+ .finder .send-phrase{padding-inline:10px}
+ .finder:has(.phrase[aria-pressed=true]) .find-box>svg{display:none}
+ .examples button{font-size:13px;padding-inline:13px}
+}
+@media(forced-colors:active){
+ .find-box:focus-within{outline:2px solid Highlight}
+}

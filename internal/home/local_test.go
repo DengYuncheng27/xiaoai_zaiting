@@ -34,7 +34,7 @@ func TestLocalRequestsDoNotTouchSpeakers(t *testing.T) {
 		{"local/prepare", `{"id":"01","tab":"test123456789"}`, 400, "无效"},
 		{"local/prepare", `{"id":"1","tab":"short"}`, 400, "无效"},
 		{"local/prepare", `{"id":"1","tab":"test123456789","url":"other"}`, 400, "无效"},
-		{"local/interpret", `{"phrase":"随便放点音乐"}`, 200, `"source":"daily"`},
+		{"local/interpret", `{"phrase":"随便放点音乐"}`, 200, `"source":"mix"`},
 		{"local/interpret", `{"phrase":"播放邓紫棋的泡沫"}`, 200, "G.E.M.邓紫棋"},
 		{"local/interpret", `{"phrase":"下一首播放成都"}`, 200, `"kind":"enqueue"`},
 		{"local/interpret", `{"phrase":"今天天气怎么样"}`, 400, "没听出"},

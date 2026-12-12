@@ -9,14 +9,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"zaiting/internal/music"
 	"zaiting/internal/online"
 	"zaiting/internal/player"
+	"zaiting/internal/wordlyric"
 )
 
 type readingKey struct {
-	id     int64
-	sort   string
-	offset int
+	provider, raw string
+	id            int64
+	sort          string
+	offset        int
 }
 type readingPage struct {
 	result any
@@ -25,10 +28,12 @@ type readingPage struct {
 	err    error
 }
 type readingCache struct {
-	mu     sync.Mutex
-	pages  map[readingKey]*readingPage
-	active int
-	source *online.Netease
+	services *music.Services
+	mu       sync.Mutex
+	pages    map[readingKey]*readingPage
+	active   int
+	source   *online.Netease
+	words    wordlyric.Source
 }
 
 // Only account-independent text enters this bounded, in-memory cache.
@@ -81,7 +86,26 @@ func (c *readingCache) get(ctx context.Context, k readingKey) (any, error) {
 	req, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
 	ttl := 20 * time.Second
-	if k.sort == "lyrics" {
+	if k.sort == "words" {
+		ttl = 2 * time.Hour
+		p.result, p.err = c.words.Read(req, k.provider, k.raw)
+		if p.err == nil && len(p.result.(wordlyric.Track).Lines) == 0 {
+			ttl = 15 * time.Minute
+		}
+	} else if k.provider != "" {
+		reader, ok := c.services.Provider(k.provider).(music.Reader)
+		if !ok {
+			p.err = music.ErrProvider
+		} else if k.sort == "lyrics" {
+			ttl = 15 * time.Minute
+			p.result, p.err = reader.Lyrics(req, k.raw)
+		} else {
+			if k.sort == "hot" {
+				ttl = 2 * time.Minute
+			}
+			p.result, p.err = reader.Comments(req, k.raw, k.sort == "hot", k.offset)
+		}
+	} else if k.sort == "lyrics" {
 		ttl = 15 * time.Minute
 		p.result, p.err = c.source.LyricsFor(req, k.id)
 	} else if k.sort == "match" {
@@ -96,6 +120,9 @@ func (c *readingCache) get(ctx context.Context, k readingKey) (any, error) {
 	c.mu.Lock()
 	if p.err != nil {
 		ttl = 2 * time.Second
+		if k.sort == "words" {
+			ttl = time.Minute
+		}
 	}
 	p.expiry = time.Now().Add(ttl)
 	close(p.ready)
@@ -107,14 +134,39 @@ func (c *readingCache) get(ctx context.Context, k readingKey) (any, error) {
 func (a *App) readingAPI(r *http.Request) (any, int, error) {
 	params := r.URL.Query()
 	raw := params.Get("id")
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
+	provider, id, err := music.SplitID(raw)
+	if err != nil {
 		return nil, 400, player.ErrInvalid
 	}
-	k := readingKey{id: id, sort: "lyrics"}
+	k := readingKey{sort: "lyrics"}
+	if provider == music.NetEase {
+		k.id, _ = strconv.ParseInt(id, 10, 64)
+	} else {
+		if a.cfg.Demo || a.services == nil {
+			return nil, 400, player.ErrInvalid
+		}
+		if _, ok := a.services.Provider(provider).(music.Reader); !ok {
+			return nil, 400, player.ErrInvalid
+		}
+		k.provider, k.raw = provider, id
+	}
 	match := params.Get("match")
-	if match != "" && (match != "1" || r.URL.Path != "/api/lyrics") {
+	if match != "" && (match != "1" || k.provider != "" || r.URL.Path != "/api/lyrics") {
 		return nil, 400, player.ErrInvalid
+	}
+	if r.URL.Path == "/api/lyrics/words" {
+		if !wordlyric.Supported(provider, id) {
+			return nil, 400, player.ErrInvalid
+		}
+		if a.cfg.Demo {
+			return wordlyric.Track{}, 200, nil
+		}
+		// This optional source cannot fail the original lyric request.
+		v, err := a.wordLyrics.get(r.Context(), readingKey{provider: provider, raw: id, sort: "words"})
+		if err != nil {
+			return wordlyric.Track{}, 200, nil
+		}
+		return v, 200, nil
 	}
 	if r.URL.Path == "/api/comments" {
 		k.sort = params.Get("sort")
@@ -146,6 +198,9 @@ func (a *App) readingAPI(r *http.Request) (any, int, error) {
 		return nil, 429, err
 	}
 	if err != nil {
+		if k.provider != "" {
+			return nil, 502, errors.New("这个音乐平台暂时没有返回内容，请稍后再试")
+		}
 		return nil, 502, online.ErrReading
 	}
 	return v, 200, nil

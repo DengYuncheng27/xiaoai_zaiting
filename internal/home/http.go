@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/skip2/go-qrcode"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -14,7 +12,6 @@ import (
 	"time"
 	"unicode/utf8"
 	"zaiting/internal/music"
-	"zaiting/internal/online"
 	"zaiting/internal/output"
 	"zaiting/internal/player"
 	"zaiting/internal/xiaomi"
@@ -51,7 +48,12 @@ func (a *App) Handler(site http.Handler) http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.music.126.net; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.music.126.net https://y.gtimg.cn https://p.qpic.cn https://qpic.y.qq.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
+		if r.URL.Path == "/amll/viewer.html" {
+			// The standalone renderer only accepts local messages, never fetches
+			// audio, account data, stylesheets or scripts from third parties.
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		if strings.HasPrefix(r.URL.Path, output.Path) && a.outputs != nil {
 			a.outputs.ServeHTTP(w, r)
@@ -160,7 +162,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 			return nil, 409, err
 		}
 		return a.state(u), 200, nil
-	case "GET /api/lyrics", "GET /api/comments":
+	case "GET /api/lyrics", "GET /api/lyrics/words", "GET /api/comments":
 		return a.readingAPI(r)
 	case "GET /api/library":
 		source, q := params.Get("source"), strings.TrimSpace(params.Get("query"))
@@ -174,7 +176,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 			}
 			return music.Collection{Name: "最近播放", Songs: p.Recent(u.ID)}, 200, nil
 		}
-		c, err := a.lib.Browse(ctx, u.ID, source, q)
+		c, err := music.Select(a.lib, params.Get("provider")).Browse(ctx, u.ID, source, q)
 		if err != nil {
 			return nil, 400, err
 		}
@@ -186,6 +188,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 			}
 		}
 		return c, 200, nil
+	case "GET /api/song-save", "POST /api/song-save":
+		return a.songSave(r, u)
 	case "GET /api/diagnostics":
 		p := a.room(params.Get("room"))
 		if p == nil {
@@ -248,7 +252,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 	if !u.Admin {
 		return nil, 403, errors.New("仅家庭管理员可操作")
 	}
-	n := a.members.music
+	if strings.HasPrefix(r.URL.Path, "/api/music/") {
+		return a.musicSettings(w, r)
+	}
 	switch route {
 	case "POST /api/guest-access":
 		if a.cfg.PairOnly {
@@ -268,43 +274,6 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if !*v.Enabled {
 			a.browsers.Revoke(guestID, "")
 		}
-		return ok, 200, nil
-	case "POST /api/music/start":
-		v, err := n.StartQR(ctx)
-		if err != nil {
-			return nil, 502, err
-		}
-		png, err := qrcode.Encode(v, qrcode.Medium, 320)
-		if err != nil {
-			return nil, 502, err
-		}
-		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write(png)
-		return nil, 0, nil
-	case "POST /api/music/check":
-		a.linkMu.Lock()
-		defer a.linkMu.Unlock()
-		state, err := n.QR(ctx)
-		if err != nil {
-			return nil, 502, err
-		}
-		if state == online.QRDone {
-			a.browsers.RevokeAll()
-			a.endGroup(nil)
-			slog.Info("网易云扫码完成", "session", n.Linked())
-		}
-		return object{"state": state}, 200, nil
-	case "POST /api/music/cancel":
-		n.CancelQR()
-		return ok, 200, nil
-	case "POST /api/music/unlink":
-		a.linkMu.Lock()
-		defer a.linkMu.Unlock()
-		if err := n.Logout(ctx); err != nil {
-			return nil, 500, err
-		}
-		a.browsers.RevokeAll()
-		a.endGroup(nil)
 		return ok, 200, nil
 	case "POST /api/members":
 		var k keys
@@ -358,8 +327,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if err := decode(r, &v); err != nil || v.Voice == nil || a.cfg.PairOnly {
 			return nil, 400, player.ErrInvalid
 		}
-		if *v.Voice && !n.Linked() {
-			return nil, 400, errors.New("请先在家庭设置里连接网易云音乐")
+		if *v.Voice && a.services.Default() == "" {
+			return nil, 400, errors.New("请先在家庭设置里连接一个音乐平台")
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()

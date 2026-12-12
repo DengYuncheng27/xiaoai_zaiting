@@ -113,7 +113,7 @@ func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
 		misses = 0
 		delay = 1200 * time.Millisecond
 		batch := v.take(recs, time.Now())
-		if !a.members.music.Linked() {
+		if a.services.Default() == "" {
 			a.voiceState(d.ID, "account")
 			continue
 		}

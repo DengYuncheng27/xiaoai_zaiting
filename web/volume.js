@@ -1,0 +1,122 @@
+import {$,toast} from './ui.js'
+import {pushLayer} from './layers.js'
+import {rangeEvents} from './seek.js'
+import {icon} from './icons.js'
+
+// Volume belongs to the selected output, even if the active song changes.
+// Do not turn an unknown level into a real adjustment without confirmation.
+export function createVolume(getRoom,send){
+ let active
+ function place(){
+  if(!active)return
+  const {button,el,close}=active
+  if(!button.getClientRects().length){close();return}
+  const box=button.getBoundingClientRect(),v=window.visualViewport
+  const x=v?.offsetLeft||0,y=v?.offsetTop||0,w=v?.width||innerWidth
+  const center=box.left+box.width/2
+  const left=Math.max(x+10,Math.min(x+w-10-el.offsetWidth,center-el.offsetWidth/2))
+  el.style.left=left+'px'
+  el.style.top=Math.max(y+8,box.top-el.offsetHeight-19)+'px'
+  el.style.setProperty('--tip',(center-left)+'px')
+ }
+ function draw(input){
+  input.style.setProperty('--progress',input.value+'%')
+  input.setAttribute('aria-valuetext',input.value+'%')
+  $('output',input.parentElement).textContent=input.value+'%'
+ }
+ function sync(){
+  if(!active)return
+  const {id,input,button,close}=active
+  const room=getRoom()
+  if(id!==room.id||!button.isConnected){close();return}
+  if(active.editing||active.saving)return
+  if(room.player.volume>=0){
+   input.value=room.player.volume
+   draw(input)
+  }
+ }
+ async function apply(input){
+  const panel=active
+  if(!panel||input!==panel.input||panel.id!==getRoom().id||panel.saving)return
+  panel.saving=true
+  const focus=document.activeElement===input
+  input.disabled=true
+  panel.confirm.disabled=true
+  try{
+   if(await send({kind:'volume',value:+input.value})&&panel.unknown)panel.close()
+  }finally{
+   panel.saving=false
+   input.disabled=false
+   if(panel===active){
+    if(focus&&document.activeElement===document.body)input.focus({preventScroll:true})
+    panel.confirm.disabled=false
+    sync()
+   }
+  }
+ }
+ rangeEvents(document,'#quick-level',{
+  begin(){if(active)active.editing=true},
+  preview:draw,
+  commit(input){
+   if(active?.input!==input)return
+   active.editing=false
+   if(active.unknown)active.confirm.disabled=false
+   else apply(input)
+  },
+  cancel(input){
+   if(active?.input!==input)return
+   active.editing=false
+   sync()
+  }
+ })
+ function open(button,keyboard){
+  if(active){active.close();return}
+  const room=getRoom()
+  if(room.local&&!room.canSetVolume){toast('请用这台设备的音量键调节声音');return}
+  const unknown=room.player.volume<0
+  const el=document.createElement('div')
+  el.className='level-pop'
+  el.id='volume-panel'
+  el.setAttribute('role','group')
+  el.setAttribute('aria-label',room.name+'音量')
+  el.innerHTML='<div class="vol">'+icon('volume',18)+
+   '<input id="quick-level" aria-label="音量" type="range" min="0" max="100" value="20"><output for="quick-level"></output></div>'+
+   '<div class="apply-level" hidden><span>音箱还没有上报音量</span><button disabled>应用音量</button></div>'
+  const input=$('input',el),confirm=$('button',el)
+  confirm.parentElement.hidden=!unknown
+  confirm.onclick=()=>apply(input)
+  button.setAttribute('aria-expanded','true')
+  button.setAttribute('aria-controls',el.id)
+  document.body.append(el)
+  const stop=new AbortController()
+  const opts={capture:true,signal:stop.signal}
+  const close=pushLayer(()=>{
+   active=null
+   stop.abort()
+   el.remove()
+   button.removeAttribute('aria-controls')
+   button.setAttribute('aria-expanded','false')
+  })
+  active={el,input,confirm,button,close,unknown,id:room.id}
+  draw(input)
+  sync()
+  place()
+  if(keyboard)input.focus({preventScroll:true})
+  const outside=e=>{if(!el.contains(e.target)&&!button.contains(e.target))close()}
+  document.addEventListener('pointerdown',outside,opts)
+  document.addEventListener('focusin',outside,opts)
+  document.addEventListener('keydown',e=>{
+   if(e.key==='Tab'&&!confirm.disabled&&unknown&&((!e.shiftKey&&e.target===input)||(e.shiftKey&&e.target===confirm)))return
+   if(e.key==='Escape'||e.key==='Tab'){
+    e.stopPropagation()
+    if(e.key==='Escape')e.preventDefault()
+    close()
+    button.focus({preventScroll:true})
+   }
+  },opts)
+  window.addEventListener('resize',place,opts)
+  window.addEventListener('scroll',place,opts)
+  window.visualViewport?.addEventListener('resize',place,opts)
+ }
+ return {open,sync}
+}

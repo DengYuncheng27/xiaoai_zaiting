@@ -94,11 +94,4 @@
   position:absolute;left:78%;top:46%;width:113%;height:10%;border-radius:0 3px 3px 0;
   background:linear-gradient(#b6b1a8,#fff7e9,#706c63);box-shadow:0 1px #333;
 }
-.record .cover-zoom{
-  position:absolute;inset:0;z-index:5;border-radius:50%;padding:0;
-  display:grid;place-items:center;opacity:0;transition:opacity .24s;
-}
-.record .cover-zoom:focus-visible,.record .cover-zoom:hover:enabled{opacity:1;background:transparent}
-.record .cover-zoom svg{background:#1d1b19b8;color:#fff;box-sizing:content-box;padding:12px;border-radius:50%}
-.record .cover-zoom:active:enabled{transform:none}
 @media(prefers-reduced-motion:reduce){.pressing{animation:none}.arm{transition:none}}

@@ -43,12 +43,15 @@ type App struct {
 	group       *playGroup
 	calibration *calibration
 	readings    readingCache
+	wordLyrics  readingCache // independent limits so slow community reads cannot block platform lyrics
 	browsers    media.Browsers
 	linkMu      sync.Mutex // serializes publishing a local clip with a service switch
+	saves       songSaves
 	preparing   chan struct{}
 	cfg         Config
 	members     accounts
 	lib         music.Library
+	services    *music.Services
 	mi          *xiaomi.Manager
 	mu          sync.RWMutex
 	speakers    []speaker
@@ -82,7 +85,7 @@ func New(c Config) (*App, error) {
 		return nil, err
 	}
 	if c.Demo {
-		a.lib = music.Demo{}
+		a.lib = music.NewDemoLibrary()
 		a.speakers = []speaker{
 			{ID: "living", Name: "客厅", Hardware: "QH2P"},
 			{ID: "study", Name: "书房", Hardware: "OH2P"},
@@ -106,7 +109,9 @@ func New(c Config) (*App, error) {
 		}
 		return a, nil
 	}
-	a.lib = music.Household{Cloud: a.members.music}
+	if err := a.openMusic(); err != nil {
+		return nil, err
+	}
 	var err error
 	if c.Mi == nil {
 		c.Mi = xiaomi.NewClient(xiaomi.DefaultEndpoints)
@@ -149,11 +154,10 @@ func (a *App) Attach(factory func(id, hardware string) player.Device, streams ht
 }
 func (a *App) Xiaomi() *xiaomi.Manager { return a.mi }
 func (a *App) Resolve(ctx context.Context, it player.Item) (string, error) {
-	n := a.members.music
-	if n == nil || !n.Linked() {
+	if a.services == nil {
 		return "", online.ErrNotSigned
 	}
-	return n.Resolve(ctx, it.Song)
+	return a.services.Resolve(ctx, it.Song)
 }
 func (a *App) openRoom(d speaker) error {
 	if a.makeDevice == nil || a.players[d.ID] != nil {
@@ -268,7 +272,10 @@ func (a *App) state(u profile) object {
 		if !u.Admin {
 			account.Name = ""
 		}
-		res["music"] = account
+		res["music"] = account // Legacy NetEase clients
+		res["platforms"] = a.services.Connections(u.Admin)
+		res["preferred"] = a.services.Preferred()
+		res["defaultProvider"] = a.services.Default()
 		m := a.mi.Status()
 		res["mi"] = m.Linked && !m.RelinkRequired
 	}

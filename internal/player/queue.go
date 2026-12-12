@@ -8,19 +8,22 @@ import (
 )
 
 type Item struct {
+	music.Choice
 	Slot     int        `json:"slot,omitempty"`
 	Song     music.Song `json:"song"`
 	Owner    string     `json:"owner"`
 	From     string     `json:"from"`
 	Inserted bool       `json:"inserted,omitempty"`
+	Voice    bool       `json:"voice,omitempty"` // retain the fallback policy for booked and queued songs
 }
 
 type Queue struct {
-	Mode    string `json:"mode,omitempty"`
-	Base    []Item `json:"base,omitempty"`
-	Current Item   `json:"current"`
-	History []Item `json:"history,omitempty"`
-	Next    []Item `json:"next,omitempty"`
+	Mode         string `json:"mode,omitempty"`
+	SkippedPicks int    `json:"skippedPicks,omitempty"`
+	Base         []Item `json:"base,omitempty"`
+	Current      Item   `json:"current"`
+	History      []Item `json:"history,omitempty"`
+	Next         []Item `json:"next,omitempty"`
 	// Promoted contains only IDs from Base brought forward for this round.
 	// Rebuilding the order must not recreate those songs later in the round.
 	Promoted []string `json:"promoted,omitempty"`
@@ -29,8 +32,9 @@ type Queue struct {
 	Anchor int `json:"anchor,omitempty"`
 	// DailyFor is resolved lazily, so an explicit request is never delayed
 	// or silenced by an unavailable recommendation service.
-	DailyFor string `json:"dailyFor,omitempty"`
-	Finish   bool   `json:"finish,omitempty"`
+	DailyFor   string `json:"dailyFor,omitempty"`
+	VoiceDaily bool   `json:"voiceDaily,omitempty"`
+	Finish     bool   `json:"finish,omitempty"`
 }
 
 const maxHistory = 50
@@ -44,7 +48,7 @@ func (q Queue) clone() Queue {
 }
 func (q Queue) Empty() bool { return q.Current.Song.ID == "" }
 func (q Queue) HasNext() bool {
-	return len(q.Next) > 0 || q.DailyFor != "" || q.cycling() || q.mode() == One && !q.Empty()
+	return len(q.Next) > 0 || q.DailyFor != "" || q.mixing() || q.cycling() || q.mode() == One && !q.Empty()
 }
 func (q *Queue) remember() {
 	if q.Empty() {
@@ -58,7 +62,7 @@ func (q *Queue) remember() {
 		q.History = slices.Clone(q.History[len(q.History)-maxHistory:])
 	}
 }
-func (q *Queue) replace(list music.Collection, member string, start int) error {
+func (q *Queue) replace(list music.Collection, member string, start int, voice bool) error {
 	if len(list.Songs) == 0 {
 		return online.ErrEmpty
 	}
@@ -66,34 +70,44 @@ func (q *Queue) replace(list music.Collection, member string, start int) error {
 		return ErrChanged
 	}
 	items := make([]Item, 0, len(list.Songs))
-	for _, s := range list.Songs {
-		items = append(items, Item{Slot: len(items) + 1, Song: s, Owner: member, From: list.Name})
+	for i, s := range list.Songs {
+		it := Item{Slot: i + 1, Song: s, Owner: member, From: list.Name, Voice: voice}
+		if len(list.Mix) == len(list.Songs) {
+			it.Choice = list.Mix[i]
+		}
+		items = append(items, it)
 	}
 	*q = Queue{Mode: q.mode(), Base: items, Current: items[start], Next: slices.Clone(items[start+1:]), History: slices.Clone(items[max(0, start-maxHistory):start])}
-	if q.Mode == Shuffle {
+	if q.Mode == Shuffle && !q.mixing() {
 		q.History = nil
 		q.arrange()
 	}
 	return nil
 }
 
-// Only an explicit list replaces Base. Moving a song up is scoped to this
-// room's current pass, including when another member had queued it.
-func (q *Queue) promote(id string) {
-	if slices.ContainsFunc(q.Base, func(it Item) bool { return it.Song.ID == id }) && !slices.Contains(q.Promoted, id) {
-		q.Promoted = append(q.Promoted, id)
+// A voice substitution can change the platform ID while still promoting
+// the same recording. A manual web pick keeps its exact identity.
+func (it Item) matches(song music.Song) bool {
+	return it.Song.ID == song.ID || it.Voice && it.Song.Source != song.Source && music.SameRecording(it.Song, song)
+}
+
+func (q *Queue) promote(request Item) {
+	for _, it := range q.Base {
+		if request.matches(it.Song) && !slices.Contains(q.Promoted, it.Song.ID) {
+			q.Promoted = append(q.Promoted, it.Song.ID)
+		}
 	}
+	q.Next = slices.DeleteFunc(q.Next, func(it Item) bool { return request.matches(it.Song) })
 }
 
 func (q *Queue) insert(it Item, mode string, correcting bool) bool {
 	it.Inserted = true
 	waiting := mode == "enqueue" && !q.Empty()
-	if waiting && slices.ContainsFunc(q.Next, func(song Item) bool { return song.Inserted && song.Song.ID == it.Song.ID }) {
+	if waiting && slices.ContainsFunc(q.Next, func(song Item) bool { return song.Inserted && it.matches(song.Song) }) {
 		// Booking the same recording again never overtakes earlier requests.
 		return false
 	}
-	q.promote(it.Song.ID)
-	q.Next = slices.DeleteFunc(q.Next, func(song Item) bool { return song.Song.ID == it.Song.ID })
+	q.promote(it)
 	if waiting {
 		index := 0
 		for index < len(q.Next) && q.Next[index].Inserted {
@@ -112,6 +126,7 @@ func (q *Queue) insert(it Item, mode string, correcting bool) bool {
 	q.Finish = mode == "only"
 	if len(q.Base) == 0 && len(q.Next) == 0 && q.DailyFor == "" && !q.Finish {
 		q.DailyFor = it.Owner
+		q.VoiceDaily = it.Voice
 	}
 	return true
 }
@@ -146,18 +161,18 @@ func (q *Queue) back() error {
 	return nil
 }
 func (q *Queue) fillDaily(c music.Collection) error {
-	heard := map[string]bool{q.Current.Song.ID: true}
+	heard := []Item{q.Current}
 	for _, it := range q.History {
 		if it.Inserted {
-			heard[it.Song.ID] = true
+			heard = append(heard, it)
 		}
 	}
 	var base, next []Item
 	var promoted []string
 	for _, s := range c.Songs {
-		it := Item{Slot: len(base) + 1, Song: s, Owner: q.DailyFor, From: c.Name}
+		it := Item{Slot: len(base) + 1, Song: s, Owner: q.DailyFor, From: c.Name, Voice: q.VoiceDaily}
 		base = append(base, it)
-		if heard[s.ID] {
+		if slices.ContainsFunc(heard, func(prior Item) bool { return prior.matches(s) }) {
 			promoted = append(promoted, s.ID)
 		} else {
 			next = append(next, it)
@@ -171,5 +186,6 @@ func (q *Queue) fillDaily(c music.Collection) error {
 		mix(q.Next, q.Current.Song.ID)
 	}
 	q.DailyFor = ""
+	q.VoiceDaily = false
 	return nil
 }

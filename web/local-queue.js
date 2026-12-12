@@ -2,7 +2,8 @@
 // mirrors the player queue rules without sending commands to any speaker.
 export const blank=()=>({mode:'order',base:[],promoted:[],current:{song:{}},next:[],history:[],revision:0,finish:false,dailyFor:false})
 export const cycling=q=>!!q.base?.length&&q.mode!=='order'
-export const autoNext=q=>!q.finish&&(q.mode==='one'||!!q.next.length||!!q.dailyFor||cycling(q))
+export const mixing=q=>!!q.base?.[0]?.reason
+export const autoNext=q=>!q.finish&&(q.mode==='one'||!!q.next.length||!!q.dailyFor||cycling(q)||mixing(q))
 export const canGoBack=q=>q.history.length>0||cycling(q)&&q.base.length>1
 
 export function upgrade(q){
@@ -57,9 +58,30 @@ function arrange(q){
 export function collection(list,start=0,mode='order'){
  if(!list.songs?.length)throw new Error('这里没有可以播放的歌曲')
  if(!list.songs[start])throw new Error('列表已更新，请重新选择')
- const items=list.songs.map((song,i)=>({song,slot:i+1,from:list.name}))
- if(mode==='shuffle')return arrange({...blank(),base:items,mode,current:items[start]})
+ const items=list.songs.map((song,i)=>({song,slot:i+1,from:list.name,...list.mix?.[i]}))
+ if(mode==='shuffle'&&!list.mix?.length)return arrange({...blank(),base:items,mode,current:items[start]})
  return {...blank(),mode,base:items,current:items[start],history:items.slice(Math.max(0,start-50),start),next:items.slice(start+1)}
+}
+// Append a fresh batch only after the previous one has actually ended.
+// Prior slots no longer refer to the active rotation.
+export function refill(old,list){
+ const next=collection(list)
+ if(next.base.length===1&&old.current.song.id===next.current.song.id)throw new Error('暂时没有更多歌曲')
+ next.history=[...old.history,old.current].slice(-50).map(item=>({...item,slot:0}))
+ next.skippedPicks=old.skippedPicks
+ return next
+}
+export function tuneMix(q,quick){
+ if(!mixing(q)||q.mode!=='order'||!q.current.fresh)return q
+ const skippedPicks=quick?(q.skippedPicks||0)+1:0
+ if(skippedPicks<2)return {...q,skippedPicks}
+ const next=q.next.slice(),i=next.findIndex(item=>item.fresh)
+ let j=i
+ while(i>=0&&j<i+2&&next[j+1]&&!next[j+1].fresh&&!next[j+1].inserted)j++
+ if(j>i&&next[j+1]?.fresh)j--
+ if(j===i)return {...q,skippedPicks}
+ next.splice(j,0,...next.splice(i,1))
+ return {...q,next,skippedPicks:0}
 }
 export function change(old,a,song){
  const q={...old,history:[...old.history],next:[...old.next]}

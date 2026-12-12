@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"zaiting/internal/player"
 )
 
 func TestMiPlayDiscoveryErrors(t *testing.T) {
@@ -183,6 +185,27 @@ func TestChangeMembersKeepsStreamAndHandlesLostResponse(t *testing.T) {
 	defer mu.Unlock()
 	if !reflect.DeepEqual(calls, []string{"POST /v1/members a", "POST /v1/members a,c", "GET /v1/status ", "POST /v1/members b,a", "GET /v1/status "}) {
 		t.Fatal(calls)
+	}
+}
+
+func TestCastSourceFailureBeforeSender(t *testing.T) {
+	b, err := NewMiPlay("http://127.0.0.1", strings.Repeat("s", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"123", "qq:song1"} {
+		g := b.Group([]string{"a", "b"}, func(_ context.Context, it player.Item) (string, error) {
+			if it.Song.ID != id {
+				t.Fatal("lost provider identity")
+			}
+			return "https://untrusted.invalid/file.mp3", nil
+		})
+		var track player.Item
+		track.Song.ID = id
+		d, e := g.Push(t.Context(), track, 0, true)
+		if e != ErrDownload || !d.SourceFailed || d.Interrupted || g.stream != "" {
+			t.Fatal("invalid media incorrectly took over", d, e)
+		}
 	}
 }
 

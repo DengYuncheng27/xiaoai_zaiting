@@ -1,6 +1,6 @@
 import {api} from './ui.js'
 import {modes} from './modes.js'
-import {blank,change,collection,extend,upgrade,autoNext,cycling,canGoBack} from './local-queue.js'
+import {blank,change,collection,extend,upgrade,autoNext,cycling,canGoBack,mixing,tuneMix,refill} from './local-queue.js'
 import {BrowserTrace} from './trace.js'
 
 // Audio, queue and time belong to this tab. Only the short-lived access path
@@ -80,8 +80,9 @@ export class LocalPlayer{
   const q=this.q
   return {
    current:q.current,playing:this.active&&!this.audio.paused,
+   mixProvider:mixing(q)?q.base[0].song.provider||'netease':'',
    position:!this.loading&&this.audio.readyState>0&&!this.audio.seeking?Math.round(this.audio.currentTime*1000):this.at,
-   ended:this.ended,mode:q.mode,cycles:cycling(q),next:q.next.length,hasPrevious:canGoBack(q),revision:q.revision,
+   ended:this.ended,mode:q.mode,cycles:cycling(q)||mixing(q),next:q.next.length,hasPrevious:canGoBack(q),revision:q.revision,
    volume:this.audio.muted?0:Math.round(this.audio.volume*100),dailyAfter:q.dailyFor,
    finish:q.finish,busy:this.busy,buffering:this.buffering,problem:this.problem
   }
@@ -97,8 +98,12 @@ export class LocalPlayer{
   this.audio.pause();this.audio.removeAttribute('src');this.audio.load()
   try{sessionStorage.removeItem(this.key)}catch{}
  }
- async list(source,query=''){
-  return api('library?'+new URLSearchParams({source,query}))
+ async list(source,query='',provider=''){
+  return api('library?'+new URLSearchParams({source,query,provider}))
+ }
+ async mix(log,provider){
+  const recent=this.recent.slice(0,50).map(s=>s.id)
+  return (await this.request(log,'mix',{provider,recent})).list
  }
  async request(log,path,body){
   try{
@@ -178,14 +183,14 @@ export class LocalPlayer{
    return this.load(q,ms,log,false)
   }
   if(a.kind==='start'){
-   log.step('music',this.demo?'读取示例列表':'读取网易云列表')
-   const list=await this.list(a.source,a.query)
+   log.step('music',this.demo?'读取示例列表':'读取平台列表')
+   const list=a.source==='mix'?await this.mix(log,a.provider):await this.list(a.source,a.query,a.provider)
    log.step('input','建立播放队列',(list.songs?.length||0)+' 首')
-   const start=q.mode==='shuffle'&&!a.picked&&!a.value?Math.floor(Math.random()*(list.songs?.length||0)):a.value
+   const start=!list.mix?.length&&q.mode==='shuffle'&&!a.picked&&!a.value?Math.floor(Math.random()*(list.songs?.length||0)):a.value
    q=collection(list,start,q.mode)
   }else if(['play','only','enqueue'].includes(a.kind)){
    if(!a.song)log.step('music','读取歌曲详情')
-   const song=a.song||(await this.list('song',a.query)).songs?.[0]
+   const song=a.song||(await this.list('song',a.query,a.provider)).songs?.[0]
    if(!song)throw new Error('没有找到歌曲')
    log.song(song)
    if(this.ended&&a.kind==='enqueue')a={...a,kind:'play'}
@@ -199,11 +204,17 @@ export class LocalPlayer{
    log.step('input',request?.correcting?'纠正临时点歌':'更新播放队列')
   }else{
    if(a.kind==='mode')log.step('input','切换播放模式',modes[a.query])
-   if(a.kind==='next'&&!q.next.length&&q.dailyFor&&!cycling(q)){
-    log.step('music','衔接每日推荐')
-    q=extend(q,await this.list('daily'))
+   if(a.kind==='next')q=tuneMix(q,this.player.playing&&this.player.position<45000)
+   if(a.kind==='next'&&!q.next.length&&mixing(q)&&!cycling(q)){
+    log.step('music','接着随便听听')
+    q=refill(q,await this.mix(log,q.base[0].song.provider))
+   }else{
+    if(a.kind==='next'&&!q.next.length&&q.dailyFor&&!cycling(q)){
+     log.step('music','衔接每日推荐')
+     q=extend(q,await this.list('daily'))
+    }
+    q=change(q,a)
    }
-   q=change(q,a)
   }
   q.revision=this.q.revision+1
   if(q.current===this.q.current){this.q=q;return}

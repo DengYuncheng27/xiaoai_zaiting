@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {blank,collection,change,extend,upgrade} from '../web/local-queue.js'
+import {blank,collection,change,extend,upgrade,autoNext,mixing,refill,tuneMix} from '../web/local-queue.js'
 import {frame} from '../web/flow.js'
 import {BrowserTrace} from '../web/trace.js'
 
@@ -138,4 +138,46 @@ test('browser history is bounded and omits user input and stream paths',()=>{
  assert.equal(h[0].id,17)
  assert.equal(h[11].id,6)
  assert.doesNotMatch(JSON.stringify(h),/do-not-log|private/)
+})
+
+test('mix keeps its first phrase, respects bookings and rolls without growing the queue',()=>{
+ const batch=n=>({
+  name:'随便听听',songs:Array.from({length:10},(_,i)=>song(String(10*n+i))),
+  mix:Array.from({length:10},(_,i)=>[2,5,8].includes(i)?{reason:'私人雷达',fresh:true}:{reason:'常听'})
+ })
+ const mix=collection(batch(0),0,'shuffle')
+ assert.deepEqual(ids(mix),batch(0).songs.map(s=>s.id))
+ let q=change(mix,{kind:'mode',query:'order'})
+ assert.ok(mixing(q))
+ q=change(q,{kind:'enqueue'},song('booked'))
+ q=change(q,{kind:'play'},song('now'))
+ assert.deepEqual(ids(q).slice(0,3),['now','booked','1'])
+ for(let i=1;i<=7;i++){
+  while(q.next.length)q=change(q,{kind:'next'})
+  assert.ok(autoNext(q))
+  assert.ok(!autoNext({...q,finish:true}))
+  const last=q.current.song.id
+  q=refill(q,batch(i))
+  assert.equal(q.current.song.id,String(10*i))
+  assert.equal(change(q,{kind:'previous'}).current.song.id,last)
+ }
+ assert.equal(q.history.length,50)
+ assert.equal(q.base.length,10)
+ assert.equal(q.next.length,9)
+ assert.ok(q.history.every(t=>t.slot===0))
+ assert.ok(!mixing(collection(list)))
+})
+
+test('local early skips defer a discovery without mutating the saved list',()=>{
+ const q=collection({name:'随便听听',songs:[1,2,3,4,5].map(song),mix:[true,false,true,false,false].map(fresh=>({reason:'选歌',fresh}))})
+ const one=tuneMix(q,true)
+ assert.equal(one.skippedPicks,1)
+ assert.equal(tuneMix(one,false).skippedPicks,0)
+ const two=tuneMix(one,true)
+ assert.deepEqual(ids(two),[1,2,4,5,3])
+ assert.deepEqual(ids(q),[1,2,3,4,5])
+ assert.equal(two.skippedPicks,0)
+ assert.deepEqual(two.base,q.base)
+ const spaced={...one,next:[...one.next,{song:song(6),fresh:true}]}
+ assert.deepEqual(ids(tuneMix(spaced,true)),[1,2,4,3,5,6])
 })

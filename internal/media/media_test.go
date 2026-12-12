@@ -139,6 +139,42 @@ func (m *testMi) PlayerOp(_ context.Context, _, action string) error {
 	return nil
 }
 func (m *testMi) SetVolume(context.Context, string, int) error { return nil }
+
+type progressMi struct {
+	testMi
+	statusReport xiaomi.PlayStatus
+}
+
+func (m *progressMi) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	return m.statusReport, nil
+}
+
+func TestSeekOffsetNeverBecomesAClockSample(t *testing.T) {
+	for _, model := range []string{"QH2P", "OH2P"} {
+		m := &progressMi{}
+		s := New(m, &Hub{}, nil, "test", model)
+		s.offset = 60000
+		for _, step := range []struct {
+			status    int
+			raw, want int64
+		}{
+			{xiaomi.PlayPlaying, -1, -1},
+			{xiaomi.PlayPlaying, 0, -1},
+			{xiaomi.PlayPlaying, 0, -1},
+			{xiaomi.PlayPlaying, 6200, 66200},
+			{xiaomi.PlayPlaying, 0, -1},
+			{xiaomi.PlayPaused, 0, 60000},
+			{xiaomi.PlayPaused, 8000, 68000},
+		} {
+			m.statusReport = xiaomi.PlayStatus{Status: step.status, Position: step.raw}
+			report, err := s.Report(t.Context())
+			if err != nil || report.Position != step.want {
+				t.Fatalf("%s status %d, stream position %d: got %d, want %d (%v)", model, step.status, step.raw, report.Position, step.want, err)
+			}
+		}
+	}
+}
+
 func TestSpeakerAcknowledgeIsNotPlayback(t *testing.T) {
 	h := &Hub{}
 	srv := httptest.NewServer(h)

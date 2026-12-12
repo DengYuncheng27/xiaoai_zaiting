@@ -9,6 +9,7 @@ import (
 
 	"zaiting/internal/auth"
 	"zaiting/internal/media"
+	"zaiting/internal/music"
 	"zaiting/internal/output"
 	"zaiting/internal/player"
 )
@@ -362,6 +363,22 @@ func (a *App) voiceAction(ctx context.Context, d speaker, p *player.Room, user s
 		p.Tick(ctx)
 	}
 	return p.Voice(ctx, user, turn.action, time.Now().UnixMilli()-turn.stamp)
+}
+
+// A QQ login change must not interrupt a song playing through NetEase,
+// or vice versa. Re-check the current song after any in-flight handoff.
+func (a *App) revokeGroupProvider(provider string) {
+	a.routing.Lock()
+	defer a.routing.Unlock()
+	a.mu.RLock()
+	g := a.group
+	a.mu.RUnlock()
+	if g != nil {
+		name, _, _ := music.SplitID(g.room.Status().Current.Song.ID)
+		if name == provider {
+			a.dropGroup(nil)
+		}
+	}
 }
 
 func (a *App) endGroup(expected *playGroup) {

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 340" width="1000" height="340" preserveAspectRatio="none">
+ <defs>
+  <linearGradient id="sky" x2="1" y2=".45">
+   <stop stop-color="#f2ddbf"/><stop offset=".42" stop-color="#fbe9cf"/><stop offset="1" stop-color="#ed995b"/>
+  </linearGradient>
+  <linearGradient id="haze" x2="0" y2="1">
+   <stop stop-color="#ffe6ac" stop-opacity="0"/><stop offset=".58" stop-color="#ffe2a3" stop-opacity=".95"/><stop offset="1" stop-color="#eca56d"/>
+  </linearGradient>
+  <linearGradient id="light">
+   <stop stop-color="#faebd6"/><stop offset=".24" stop-color="#fbebd4" stop-opacity=".96"/>
+   <stop offset=".62" stop-color="#ffe9c6" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="table" x2="0" y2="1">
+   <stop stop-color="#f8c284"/><stop offset=".16" stop-color="#f5b278"/><stop offset="1" stop-color="#d7804e"/>
+  </linearGradient>
+  <radialGradient id="dusk"><stop stop-color="#fff6c9"/><stop offset="1" stop-color="#ffe7a8" stop-opacity="0"/></radialGradient>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".53" numOctaves="3" stitchTiles="stitch"/></filter>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1000v340H0z"/>
+ <path fill="url(#haze)" d="M0 0h1000v340H0z"/>
+ <circle cx="785" cy="136" r="247" fill="url(#dusk)"/>
+ <path fill="#fff0cc" opacity=".6" d="M358 107q79-13 116-10 40-16 88-8l23 6 110 5-156 1zM813 75l76-9 18-6 25 1 52-12 16-1v14zM906 113l94-12v12z"/>
+ <path fill="#eda266" opacity=".64" d="M0 210 216 139 327 179 452 123 483 131 534 114 696 181 820 163 889 123 934 126 1000 95V340H0Z"/>
+ <path fill="#d47a4e" opacity=".6" d="m0 133 198 58 213-57 55 14 51 29 54-19 21 3 56-22 171 58 102-45 41 5 38-20v203H0Z"/>
+ <path fill="#b85d38" opacity=".62" d="m0 248 196-81 112-22 153 61 127-31 76 18 158 36 76-48 36 1 66-24v182H0Z"/>
+ <path fill="#8f422b" opacity=".68" d="M0 231q154 20 274 3t191-6 155-24l177 33 103-28 100-26v157H0Z"/>
+ <path fill="#713d29" opacity=".73" d="M360 289q115-58 284-50t212 14q80-36 144-45v132H360Z"/>
+ <g fill="none" stroke="#7b432d" stroke-width="2.8" stroke-linecap="round" opacity=".82">
+  <path d="M482 68q10 0 15 7 4-10 17-11M525 51q7-1 11 5 4-7 12-7M469 87q5-1 9 3 2-5 8-5"/>
+ </g>
+ <path fill="url(#table)" d="M0 263h1000v77H0z"/>
+ <path stroke="#ffda9c" stroke-width="1.3" opacity=".7" d="M0 263h1000M517 282h208M420 298h139M682 320h218M871 273h129M865 303h135M505 328h164"/>
+ <path stroke="#af4c2c" stroke-width="1.3" opacity=".32" d="M0 272h1000M442 317h87m90-2h251M362 305h250M876 333h124M932 284h68"/>
+ <path fill="url(#light)" d="M0 0h1000v340H0z"/>
+ <path filter="url(#grain)" opacity=".1" d="M0 0h1000v340H0z"/>
+</svg>

@@ -4,7 +4,7 @@
 .diagnosis [data-state]{--tint:#e3f1ea;--signal:#236949}
 .diagnosis [data-state=warn]{--tint:#ffefd7;--signal:#955613}
 .diagnosis [data-state=error]{--tint:#ffebe5;--signal:#ba3527}
-.diagnosis [data-state=off]{--tint:#edebe6;--signal:#87857c}
+.diagnosis :is([data-state=off],[data-state=pass]){--tint:#edebe6;--signal:#87857c}
 .diagnosis [data-state=pending]{--tint:#e9edfa;--signal:#455aa4}
 .trace-toolbar,.trace-targets,.trace-targets button,.trace-heading,.replay-bar,#replay,#follow{display:flex;align-items:center}
 .trace-toolbar,.trace-heading{justify-content:space-between;gap:12px}

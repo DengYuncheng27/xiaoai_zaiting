@@ -19,10 +19,10 @@ type Browsers struct {
 	files map[string]*browserFile
 }
 type browserFile struct {
-	owner, session, tab string
-	clip                *Clip
-	last                time.Time
-	timer               *time.Timer
+	owner, session, tab, provider string
+	clip                          *Clip
+	last                          time.Time
+	timer                         *time.Timer
 }
 
 const browserLifetime = 20 * time.Minute
@@ -61,8 +61,16 @@ func (b *Browsers) Revoke(owner, session string) {
 	}
 }
 
-// RevokeAll invalidates every browser's old media when the administrator
-// changes the household music connection. Ordinary logout uses Revoke.
+// Revoking one household provider must not interrupt another one's audio.
+func (b *Browsers) RevokeProvider(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for k, f := range b.files {
+		if f.provider == id {
+			b.forget(k)
+		}
+	}
+}
 func (b *Browsers) RevokeAll() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -71,6 +79,9 @@ func (b *Browsers) RevokeAll() {
 	}
 }
 func (b *Browsers) Add(owner, session, tab string, c *Clip) string {
+	return b.AddFrom(owner, session, tab, "netease", c)
+}
+func (b *Browsers) AddFrom(owner, session, tab, provider string, c *Clip) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.files == nil {
@@ -90,7 +101,7 @@ func (b *Browsers) Add(owner, session, tab string, c *Clip) string {
 		b.forget(oldest)
 	}
 	path := browserPath + auth.NewToken() + ".mp3"
-	f := &browserFile{owner: owner, session: session, tab: tab, clip: c, last: time.Now()}
+	f := &browserFile{provider: provider, owner: owner, session: session, tab: tab, clip: c, last: time.Now()}
 	f.timer = time.AfterFunc(browserLifetime, func() { b.expire(path) })
 	b.files[path] = f
 	return path
@@ -105,15 +116,20 @@ func (b *Browsers) Serve(w http.ResponseWriter, r *http.Request, owner, session 
 	}
 	f.last = time.Now()
 	b.mu.Unlock()
-	stream(w, r, f.clip, 0)
+	stream(w, r, f.clip, 0, nil)
 }
-func stream(w http.ResponseWriter, r *http.Request, c *Clip, offset int64) {
+func stream(w http.ResponseWriter, r *http.Request, c *Clip, offset int64, tail []byte) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	w.Header().Set("Content-Type", "audio/mpeg")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Accept-Ranges", "bytes")
-	src := io.NewSectionReader(reader{ctx, c}, offset, int64(len(c.data))-offset)
+	base := reader{ctx, c}
+	var content io.ReaderAt = base
+	if len(tail) != 0 {
+		content = paddedReader{base, tail}
+	}
+	src := io.NewSectionReader(content, offset, int64(len(c.data)+len(tail))-offset)
 	http.ServeContent(w, r, "song.mp3", time.Time{}, src)
 }
 

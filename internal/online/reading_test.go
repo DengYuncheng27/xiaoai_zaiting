@@ -13,10 +13,16 @@ func TestReadSongMetadata(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/song/lyric":
-			if r.URL.Query().Get("id") != "42" || r.URL.Query().Get("tv") != "-1" {
-				t.Error("missing lyric parameter")
+			q := r.URL.Query()
+			if q.Get("id") != "42" {
+				t.Error("wrong song")
 			}
-			w.Write([]byte(`{"code":200,"lrc":{"lyric":"[00:03.40]测试 "},"tlyric":{"lyric":"[00:03.40]test"}}`))
+			for _, key := range []string{"lv", "kv", "tv", "yv", "ytv"} {
+				if q.Get(key) != "-1" {
+					t.Errorf("uncached lyric request sent %s=%q", key, q.Get(key))
+				}
+			}
+			w.Write([]byte(`{"code":200,"lrc":{"lyric":"[00:03.40]测试 "},"tlyric":{"lyric":"[00:03.40]test"},"yrc":{"lyric":" [3500,800](3500,120,0)测(3620,680,0)试 "},"ytlrc":{"lyric":"[00:03.50]test"}}`))
 		case "/api/v1/resource/hotcomments/R_SO_4_42":
 			if r.URL.Query().Get("offset") != "16" {
 				t.Error("bad page")
@@ -35,6 +41,9 @@ func TestReadSongMetadata(t *testing.T) {
 	if err != nil || l.Original != "[00:03.40]测试" || l.Translation != "[00:03.40]test" {
 		t.Fatal(l, err)
 	}
+	if l.YRC != "[3500,800](3500,120,0)测(3620,680,0)试" || l.YTranslation != "[00:03.50]test" {
+		t.Fatal("lost word or translation timestamps")
+	}
 	hot, err := n.CommentsFor(t.Context(), 42, true, 16)
 	if err != nil || len(hot.Items) != 1 || hot.Next != 18 || hot.Total != 330 {
 		t.Fatal(hot, err)
@@ -46,6 +55,28 @@ func TestReadSongMetadata(t *testing.T) {
 	fresh, err := n.CommentsFor(t.Context(), 42, false, 0)
 	if err != nil || fresh.Next != 0 || len(fresh.Items) != 1 || fresh.Items[0].Text != "最新" || fresh.Items[0].Avatar != "" {
 		t.Fatal(fresh, err)
+	}
+}
+
+func TestOptionalWordLyrics(t *testing.T) {
+	for _, tc := range []struct {
+		body                     string
+		hasWords, missing, music bool
+	}{
+		{`{"code":200,"yrc":{"lyric":"[500,240](500,240,0)字"}}`, true, false, false},
+		{`{"code":200,"yrc":null,"lrc":{"lyric":"[00:02]句"}}`, false, false, false},
+		{`{"code":200,"uncollected":true,"yrc":{"lyric":" "}}`, false, true, false},
+		{`{"code":200,"nolyric":true,"yrc":{"lyric":"无效"}}`, false, false, true},
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(tc.body))
+		}))
+		n := Netease{Base: s.URL, Client: s.Client()}
+		l, err := n.LyricsFor(t.Context(), 42)
+		s.Close()
+		if err != nil || (l.YRC != "") != tc.hasWords || l.CanMatch != tc.missing || l.Instrumental != tc.music {
+			t.Fatal(l, err)
+		}
 	}
 }
 func TestBadSongResponses(t *testing.T) {

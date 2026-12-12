@@ -1,6 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {linesFor,lineAt} from '../web/lrc.js'
+import {linesFor,lineAt,communityLines} from '../web/lrc.js'
+import {score,canRender} from '../web/word-view.js'
+import {restAt,tokensFor} from '../web/singing.js'
 import {autoNext,blank,canGoBack,change,collection,cycling,upgrade} from '../web/local-queue.js'
 
 test('LRC supports multiple stamps, offsets, fractions, credits and translation alignment',()=>{
@@ -10,7 +12,7 @@ test('LRC supports multiple stamps, offsets, fractions, credits and translation 
  })
  assert.deepEqual(rows,[
   {at:1000,text:'甲',translation:'A'},
-  {at:2810,text:'乙\n和声',translation:'B'},
+  {at:2810,end:3800,text:'乙\n和声',translation:'B'},
   {at:59915,text:'乙'}
  ])
  assert.equal(lineAt(rows,0),-1)
@@ -24,6 +26,87 @@ test('plain text and instrumentals do not produce fictitious timestamps',()=>{
  const plain=linesFor({original:'第一行\n第二行'})
  assert.equal(plain[0].at,null)
  assert.equal(lineAt(plain,9000),-1)
+})
+test('word timestamps supersede LRC estimates without losing translations or a quiet beat',()=>{
+ const rows=linesFor({
+  original:'[00:00]作词 : 甲\n[00:00.3]作曲 : 乙\n[00:09]晨光\n[00:20]下一站',
+  translation:'[00:09]Morning\n[00:20]The next stop',
+  yrc:'[9600,10400](9600,180,0)晨(10200,2100,0)光\n[20200,1800](20200,670,0)下(20870,500,0)一(21370,630,0)站',
+  ytranslation:'[00:09.6]Sunrise'
+ })
+ assert.equal(rows.length,2)
+ assert.equal(rows[0].translation,'Sunrise')
+ assert.equal(rows[1].translation,'The next stop')
+ assert.equal(rows[0].at,9600)
+ assert.equal(rows[0].end,12300)
+ assert.deepEqual(tokensFor(rows[0],20200),[
+  {at:9600,end:9780,text:'晨'},{at:10200,end:12300,text:'光'}
+ ])
+ assert.equal(lineAt(rows,9599),-1)
+ assert.deepEqual(restAt(rows,-1,4800),{index:0,progress:.5})
+ assert.equal(restAt(rows,0,12299),null)
+ assert.deepEqual(restAt(rows,0,16250),{index:1,progress:.5})
+ assert.equal(restAt(rows,1,24000),null,'never show dots in an outro')
+})
+test('blank stamps mark breaks, not every long note is an interlude',()=>{
+ const rows=linesFor({original:'[00:01]起\n[00:14]落\n[00:17]\n[00:25]回\n[00:27]\n[00:28]来'})
+ assert.equal(restAt(rows,-1,0),null)
+ assert.equal(restAt(rows,0,10000),null)
+ assert.deepEqual(restAt(rows,1,21000),{index:2,progress:.5})
+ assert.equal(restAt(rows,2,27001),null)
+ assert.equal(restAt(rows,3,31000),null)
+ assert.deepEqual(tokensFor(rows[1],25000),[])
+})
+test('enhanced LRC markers, offsets and trailing boundaries never leak into the lyric',()=>{
+ const rows=linesFor({original:'[offset:100]\n[0:4.00]<0:4.00>向<0:4.12>前<0:6.30>\n[0:12.02]走'})
+ assert.equal(rows[0].text,'向前')
+ assert.deepEqual(rows[0].words,[{at:3900,end:4020,text:'向'},{at:4020,end:6200,text:'前'}])
+ assert.equal(rows[0].end,6200)
+ assert.equal(restAt(rows,0,7020).index,1)
+ assert.equal(linesFor({original:'[00:03.00]<00:02.00>字'})[0].text,'字')
+})
+test('broken or incomplete YRC cannot erase the base text or mistime a repeated line',()=>{
+ const rows=linesFor({original:'[00:02]春风\n[00:06]苹果\n[00:10]春风',
+  yrc:'[2000,600](2300,200,0)春(2100,200,0)风\n[6000,250](6000,250,0)不符\n[9900,1200](9900,300,0)春(10200,900,0)风'})
+ assert.deepEqual(rows.map(l=>l.text),['春风','苹果','春风'])
+ assert.deepEqual(rows.map(l=>l.at),[2000,6000,9900])
+ assert.deepEqual(rows.map(l=>!!l.words),[false,false,true])
+ assert.equal(linesFor({yrc:'[2000,200](2000,200,0)来'})[0].text,'来')
+ assert.deepEqual(linesFor({yrc:'invalid'}),[])
+})
+test('line-only lyrics never turn silence into estimated word timing',()=>{
+ const text='晚风，hello e\u0301 👩‍🎤\n回家'
+ const words=tokensFor({at:1000,text},4600)
+ assert.deepEqual(words,[])
+ assert.deepEqual(tokensFor({at:null,text},4600),[])
+})
+test('a real final syllable ends before silence, even if the next LRC line is much later',()=>{
+ const base=linesFor({original:'[00:01.346]Light up\n[00:09.18]Morning',translation:'[00:01.346]亮起来'})
+ const words=[{at:1176,end:1450,text:'Light '},{at:3749,end:4753,text:'up'}]
+ const line={at:1176,end:4753,text:'Light up',words}
+ const next={at:8861,end:9800,text:'Morning',words:[{at:8861,end:9290,text:'Morn'},{at:9290,end:9800,text:'ing'}]}
+ const rows=communityLines({lines:[line,next]},base,12000)
+ assert.equal(rows[0].translation,'亮起来')
+ assert.ok(canRender(rows))
+ assert.ok(!canRender(base))
+ assert.ok(!canRender([line,base[1]]))
+ assert.equal(restAt(rows,0,4752),null)
+ assert.equal(restAt(rows,0,4753).index,1)
+ assert.equal(restAt(rows,0,8861),null)
+ const translated=score(rows,true)
+ assert.equal(translated.rows[0].words[1].startTime,3749)
+ assert.equal(translated.rows[0].endTime,4753)
+ assert.equal(translated.rows[0].translatedLyric,'亮起来')
+ assert.equal(score(rows,false).rows[0].translatedLyric,'')
+ assert.equal(communityLines({lines:[line,next]},base,5100),null)
+ assert.equal(communityLines({lines:[line,next]},linesFor({original:'[00:02]另一个版本'}),12000),null)
+ assert.equal(communityLines({},base,12000),null)
+ assert.equal(communityLines({lines:[...base]},base,12000),null)
+ assert.equal(communityLines({lines:rows},[],12000).length,2)
+ const backing={...line,background:{...line,words:[words[0]]}}
+ const duet=score([backing,next],true)
+ assert.deepEqual(duet.indexes,[0,0,1])
+ assert.deepEqual(duet.rows.map(l=>l.isBG),[false,true,false])
 })
 const songs=Array.from({length:105},(_,i)=>({id:String(i+1),title:'示例'+i}))
 const list={songs,name:'列表'}

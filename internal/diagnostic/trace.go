@@ -102,6 +102,14 @@ func End(ctx context.Context, problem string) {
 		r.closeStep(r.State)
 	})
 }
+
+// Pass is a deliberate non-takeover, distinct from playing or failing.
+func Pass(ctx context.Context) {
+	update(ctx, func(r *Run) {
+		r.State = "pass"
+		r.closeStep("pass")
+	})
+}
 func (l *Log) List(member string, admin bool) []Run {
 	l.mu.Lock()
 	defer l.mu.Unlock()

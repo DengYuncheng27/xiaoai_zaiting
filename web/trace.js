@@ -4,7 +4,7 @@ export class BrowserTrace{
  entries=[]
  begin(a,auto){
   const origin=auto?'自动续播':a.kind==='speak'?'文字点歌':'网页'
-  const from={daily:'每日推荐',liked:'我喜欢的音乐',artist:'歌手热门歌曲',playlist:'我的歌单'}
+  const from={mix:'随便听听',daily:'每日推荐',liked:'我喜欢的音乐',artist:'歌手热门歌曲',playlist:'我的歌单'}
   const action=a.kind==='start'&&from[a.source]?from[a.source]:names[a.kind]||'播放'
   const started=performance.now()
   const run={id:++this.serial,when:Date.now(),origin,action,state:'pending',ms:0,steps:[]}

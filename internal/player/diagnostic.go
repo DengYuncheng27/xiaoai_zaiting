@@ -10,7 +10,7 @@ var labels = map[string]string{
 	"mode": "播放模式", "start": "播放列表", "only": "只播一首", "play": "立即插播", "speak": "文字点歌", "enqueue": "下一首播放", "previous": "上一首", "next": "下一首",
 	"pause": "暂停", "stop": "停止", "resume": "继续播放", "volume": "调节音量", "seek": "跳转进度", "finish": "设置播完停止", "jump": "跳到指定歌曲", "remove": "移出队列",
 }
-var listNames = map[string]string{"daily": "每日推荐", "liked": "我喜欢的音乐", "playlist": "我的歌单", "named": "按歌单名查找", "artist": "歌手热门歌曲"}
+var listNames = map[string]string{"mix": "随便听听", "daily": "每日推荐", "liked": "我喜欢的音乐", "playlist": "我的歌单", "named": "按歌单名查找", "artist": "歌手热门歌曲"}
 
 func (r *Room) startTrace(ctx context.Context, member, origin string, a Action) context.Context {
 	label := labels[a.Kind]

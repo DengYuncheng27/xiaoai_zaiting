@@ -27,7 +27,7 @@ export function choose(trigger,options,selected,onPick,{title='',wide=false}={})
  if(toggle)return
  const list=document.createElement('div')
  const outputs=options.some(item=>['group','outputs'].includes(item.key)&&item.action)
- list.className='choice-menu'+(trigger.closest('#reader')?' in-reader':'')+(wide?' stretch':'')+(outputs?' outputs':'')
+ list.className='choice-menu'+(wide?' stretch':'')+(outputs?' outputs':'')
  list.setAttribute('role','menu')
  list.setAttribute('aria-label',title||trigger.getAttribute('aria-label')||'选择')
  list.id='choice-popup'
@@ -41,7 +41,7 @@ export function choose(trigger,options,selected,onPick,{title='',wide=false}={})
  list.showPopover?.()
  const stop=new AbortController()
  const ops={capture:true,signal:stop.signal}
- // Back dismisses just the menu. The queue or reader remains underneath.
+ // Back dismisses just the menu. The current page or queue remains underneath.
  active={list,trigger,stop,focus:true,leave:pushLayer(removeMenu)}
  trigger.setAttribute('aria-expanded','true')
  trigger.setAttribute('aria-controls',list.id)

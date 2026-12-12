@@ -4,11 +4,11 @@ import {icon,outputIcon} from './icons.js'
 import {voiceLabel} from './format.js'
 import {phases,frame,prettyMS,elapsed} from './flow.js'
 
-const states={pending:'进行中',ok:'已完成',warn:'有重试',error:'失败',off:'未经过'}
+const states={pending:'进行中',ok:'已完成',warn:'有重试',pass:'未接管',error:'失败',off:'未经过'}
 const atTime=ts=>new Date(ts).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'})
 const runName=r=>atTime(r.when)+'　'+r.action+(r.title?' · '+r.title:'')+'　'+states[r.state]
 function nodes(room,run,groups,demo){
- const names=[run.origin,demo?'示例曲库':'网易云',room.local?'读取音频':'推送',room.name]
+ const names=[run.origin,demo?'示例曲库':'音乐平台',room.local?'读取音频':'推送',room.name]
  const icons=[run.origin==='自动续播'?'clock':run.origin==='网页'?'device':'speech','note','pulse',outputIcon(room)]
  return phases.map((phase,i)=>{
   const g=groups[phase]

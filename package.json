@@ -5,9 +5,15 @@
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "test:smoke": "node tests/smoke.mjs",
+    "build:lyrics": "node web/amll/build.mjs",
     "art": "node tools/art.mjs"
   },
   "devDependencies": {
+    "@applemusic-like-lyrics/core": "0.7.2",
+    "@ungap/structured-clone": "1.4.0",
+    "bezier-easing": "3.2.0",
+    "gl-matrix": "4.0.0-beta.2",
+    "esbuild": "0.25.12",
     "playwright": "1.60.0"
   }
 }

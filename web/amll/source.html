@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>逐字歌词 · 源码与许可</title>
+<style>
+body{margin:8vh auto;max-width:38em;padding:0 1.3em;font:16px/1.8 system-ui,sans-serif;background:#f8f6ef;color:#242320}
+a{color:#ad391e}h1{font-size:1.6em}li{margin:.6em 0}code{overflow-wrap:anywhere}
+</style>
+<h1>逐字歌词 · 源码与许可</h1>
+<p>感谢 <a href="https://github.com/amll-dev/applemusic-like-lyrics" rel="noreferrer">AMLL</a> 作者与贡献者，以及 <a href="https://github.com/amll-dev/amll-ttml-db" rel="noreferrer">TTML 社区</a>的逐词标注。歌词与译文归各自权利人所有。</p>
+<p>本独立歌词视图使用 @applemusic-like-lyrics/core 0.7.2，按 GNU AGPL 第 3 版（仅限该版）提供，不附带担保。2026 年 12 月 12 日，间奏提示的最短间隔从 7 秒改为 4 秒，跳转后按实际间奏起点计算圆点进度。为兼容 WebKit，在下一帧更新测量后的布局。仅构建 DOM 歌词组件。</p>
+<ul>
+<li><a href="LICENSE.txt">AGPL 全文和依赖许可</a></li>
+<li><a href="core.js.map" download>下载组件与依赖源码</a>（Source Map 的 sourcesContent 包含原始源码） · <a href="core.css">组件样式</a></li>
+<li><a href="viewer.html" download>页面</a> · <a href="viewer.js">视图源码</a> · <a href="viewer.css">视图样式</a> · <a href="build.mjs">构建脚本和修改</a></li>
+</ul>
+<p>重建时在项目根目录安装 <a href="https://registry.npmjs.org/@applemusic-like-lyrics/core/0.7.2" rel="noreferrer">对应版本</a>及构建依赖，再执行 <code>node web/amll/build.mjs</code>。构建依赖为 esbuild 0.25.12、gl-matrix 4.0.0-beta.2、bezier-easing 3.2.0 和 @ungap/structured-clone 1.4.0。</p>
+</html>

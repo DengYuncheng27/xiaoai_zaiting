@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  <strong>让小爱音箱播放你的网易云音乐</strong><br>
+  <strong>让小爱音箱播放你的网易云音乐和 QQ 音乐</strong><br>
   装在 NAS、Mac mini 或常开电脑上。<br>
   开口点歌，手机选歌，关掉网页照样播。
 </p>
@@ -19,7 +19,7 @@
 
 ## 小爱同学，下一首放成都
 
-说「随便放点音乐」，小爱就开始播网易云的每日推荐。想听《成都》又舍不得切歌？说「下一首放成都」，小爱就会等这首播完。
+说「随便放点音乐」，小爱会优先放熟悉的歌，每十首穿插三首推荐。想听《成都》又舍不得切歌？说「下一首放成都」，小爱就会等这首播完。
 
 > 《旅行的意义》 → **《成都》** → 继续原歌单
 
@@ -44,15 +44,15 @@
 
 ## 家庭部署
 
-- **[接入家里的小爱音箱](docs/setup.md)**　用 Docker Compose 启动服务，用网易云音乐和米家 App 扫码连接，再开启「小爱点歌」。
+- **[接入家里的小爱音箱](docs/setup.md)**　用 Docker Compose 启动服务，用音乐 App 和米家 App 扫码连接，再开启「小爱点歌」。
 - **[先在电脑上静音体验](docs/setup.md#静音体验)**　用 Go 运行，试试点歌和排队，无需账号或音箱。
 
-全家共用一个网易云账号，可播歌曲以账号权限为准。请只在可信的家庭局域网使用，管理员可以[让家人免登录](docs/setup.md#让家人免登录)。
+可连接网易云音乐，也可[启用 QQ 音乐](docs/setup.md#启用-qq-音乐)。全家共用管理员连接的账号，可播歌曲以各平台权限为准。请只在可信的家庭局域网使用，管理员可以[让家人免登录](docs/setup.md#让家人免登录)。
 
 ## 致谢
 
-特别感谢 [madrays](https://github.com/madrays) 开源 [TrackFerry](https://github.com/madrays/trackferry)，为小爱点歌和网易云接入打下基础。也感谢 [XiaoMusic](https://github.com/hanxi/xiaomusic)、[songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot)、[MiService](https://github.com/Yonsm/MiService) 和 [go-qrcode](https://github.com/skip2/go-qrcode) 的作者与贡献者。
+特别感谢 [madrays](https://github.com/madrays) 开源 [TrackFerry](https://github.com/madrays/trackferry)，为小爱点歌和网易云接入打下基础。也感谢 [XiaoMusic](https://github.com/hanxi/xiaomusic)、[songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot)、[MiService](https://github.com/Yonsm/MiService)、[qq-music-api](https://github.com/yakult-green-tea/qq-music-api) 和 [go-qrcode](https://github.com/skip2/go-qrcode) 的作者与贡献者。
 
-小爱在听（XiaoAI Zaiting）是独立项目，与小米、网易云音乐无官方关联。
+小爱在听（XiaoAI Zaiting）是独立项目，与小米、网易云音乐及 QQ 音乐无官方关联。
 
 [代码来源和许可](NOTICE.md) · [体验设计](docs/experience.md) · [开发与验证](docs/development.md)

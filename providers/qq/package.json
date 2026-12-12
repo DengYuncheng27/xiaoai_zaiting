@@ -1,0 +1,9 @@
+{
+  "name": "zaiting-qq",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Optional household QQ Music service, no public ports",
+  "dependencies": {
+    "@yakult-green-tea/qq-music-api": "3.3.9"
+  }
+}

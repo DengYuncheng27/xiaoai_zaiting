@@ -47,7 +47,7 @@ func expectRecent(t *testing.T, r *Room, want ...string) {
 
 func TestVoiceCorrectionReturnsToReservationsThenOriginal(t *testing.T) {
 	r, now := demo(t)
-	voiceSong(t, r, "随便放点音乐")
+	voiceSong(t, r, "播放每日推荐")
 	original := r.Snapshot().Queue.Base
 	voiceSong(t, r, "下一首放成都")
 	voiceSong(t, r, "下一首放泡沫")
@@ -85,7 +85,7 @@ func TestCorrectionWindowAndPriorHistory(t *testing.T) {
 	} {
 		r, now := demo(t)
 		say(t, r, "播放晴天")
-		say(t, r, "随便放点音乐")
+		say(t, r, "播放每日推荐")
 		say(t, r, "播放晴天")
 		*now = now.Add(tc.elapsed)
 		a, _ := Interpret("播放稻香")
@@ -181,7 +181,7 @@ func TestPromotedTrackOncePerRoundAndFreshListResets(t *testing.T) {
 	}
 	say(t, r, "下一首放安河桥")
 	say(t, r, "播放成都")
-	say(t, r, "随便放点音乐")
+	say(t, r, "播放每日推荐")
 	q = r.Snapshot().Queue
 	if q.Mode != Loop || len(q.Base) != 12 || len(q.Next) != 11 || len(q.History) != 0 || q.Current.From != "每日推荐" {
 		t.Fatal("new playlist appended to old queue")
@@ -230,7 +230,7 @@ func TestPersistedPlaylistSurvivesDaysAndPromotions(t *testing.T) {
 func TestLongSessionAndOneCopyPerBooking(t *testing.T) {
 	var q Queue
 	list := music.Collection{Name: "收藏", Songs: []music.Song{music.Sample(0), music.Sample(1), music.Sample(2), music.Sample(3)}}
-	if err := q.replace(list, "test", 1); err != nil {
+	if err := q.replace(list, "test", 1, false); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 175; i++ {
@@ -299,7 +299,7 @@ func TestFallbackWaitsForAllBookingsAndSkipsInserts(t *testing.T) {
 }
 func TestFailedPlaylistChangeAndSameTitleVersions(t *testing.T) {
 	r, _ := demo(t)
-	say(t, r, "随便放点音乐")
+	say(t, r, "播放每日推荐")
 	say(t, r, "下一首放夜曲")
 	before := r.Snapshot()
 	r.device = &dummy{err: errors.New("temporary error")}

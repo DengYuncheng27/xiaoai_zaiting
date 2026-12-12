@@ -20,6 +20,8 @@ const CommentPage = 16
 type Lyrics struct {
 	Original     string `json:"original"`
 	Translation  string `json:"translation,omitempty"`
+	YRC          string `json:"yrc,omitempty"`
+	YTranslation string `json:"ytranslation,omitempty"`
 	Instrumental bool   `json:"instrumental,omitempty"`
 	CanMatch     bool   `json:"canMatch,omitempty"`
 	FromAlbum    string `json:"fromAlbum,omitempty"`
@@ -106,10 +108,12 @@ func (n *Netease) readSong(ctx context.Context, path string, out any) error {
 func (n *Netease) LyricsFor(ctx context.Context, id int64) (Lyrics, error) {
 	var res struct {
 		Lrc                  *struct{ Lyric string }
-		Tlyric               struct{ Lyric string }
+		Tlyric, Yrc, Ytlrc   struct{ Lyric string }
 		Nolyric, Uncollected bool
 	}
-	err := n.readSong(ctx, "/api/song/lyric?lv=1&kv=1&tv=-1&id="+strconv.FormatInt(id, 10), &res)
+	// These are cached versions, not feature flags. Sending lv=1 suppresses
+	// the LRC body for version-one songs. On a cache miss request all bodies.
+	err := n.readSong(ctx, "/api/song/lyric?lv=-1&kv=-1&tv=-1&yv=-1&ytv=-1&id="+strconv.FormatInt(id, 10), &res)
 	if err != nil {
 		return Lyrics{}, err
 	}
@@ -117,7 +121,13 @@ func (n *Netease) LyricsFor(ctx context.Context, id int64) (Lyrics, error) {
 	if res.Lrc != nil {
 		out.Original = strings.TrimSpace(res.Lrc.Lyric)
 	}
-	if out.Original == "" && !out.Instrumental {
+	if !out.Instrumental {
+		out.YRC = strings.TrimSpace(res.Yrc.Lyric)
+		if out.YRC != "" {
+			out.YTranslation = strings.TrimSpace(res.Ytlrc.Lyric)
+		}
+	}
+	if out.Original == "" && out.YRC == "" && !out.Instrumental {
 		if res.Lrc == nil && !res.Uncollected {
 			return Lyrics{}, ErrReading
 		}

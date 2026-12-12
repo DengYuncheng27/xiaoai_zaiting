@@ -187,6 +187,30 @@ func TestGroupNoSender(t *testing.T) {
 	}
 }
 
+func TestGroupOnlyEndsForCurrentProvider(t *testing.T) {
+	a, err := New(Config{Demo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ key, playing, other string }{
+		{"123", "netease", "qq"},
+		{"qq:song1", "qq", "netease"},
+	} {
+		s := a.room("living").Snapshot()
+		s.Queue.Current.Song.ID = test.key
+		g := &playGroup{id: "current", members: []string{"living", "study"}, room: player.Shared(a.lib, nil, s)}
+		a.group = g
+		a.revokeGroupProvider(test.other)
+		if a.group != g {
+			t.Fatal("another platform login change interrupted the current group")
+		}
+		a.revokeGroupProvider(test.playing)
+		if a.group != nil {
+			t.Fatal("current provider disconnected but audio remained active")
+		}
+	}
+}
+
 func TestGroupGuestSnapshot(t *testing.T) {
 	a, _ := New(Config{Demo: true})
 	edit := groupEdit{Members: []string{"living", "study"}, Source: "study", Revision: a.room("study").Status().Revision}

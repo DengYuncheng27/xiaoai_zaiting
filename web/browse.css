@@ -1,3 +1,5 @@
+.mix-reason{color:#806440;margin-right:8px}
+.mix-reason.fresh{color:var(--accent)}
 .page.browsing{height:100vh;height:100dvh;display:flex;flex-direction:column}
 .browsing .atmosphere{display:none}
 .browsing .top{flex:none}
@@ -5,6 +7,7 @@
 .shelf{min-height:0;flex:1;display:grid;grid-template-columns:clamp(182px,18vw,238px) minmax(0,1fr);gap:clamp(18px,3vw,48px)}
 .categories{display:flex;flex-direction:column;gap:6px;padding:12px 19px 14px 0;border-right:1px solid var(--line);overflow:auto}
 .categories button{min-height:48px;display:flex;align-items:center;gap:12px;padding:0 15px;color:#615950;white-space:nowrap;font-weight:500}
+.categories .compact{display:none}
 .categories button[aria-current]{color:var(--accent);background:#ed542115;font-weight:650}
 .catalog{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#8a6e573a transparent;padding:10px 14px 32px 3px;scroll-padding:12px}
 .catalog:focus-visible{outline:2px solid #ef9568;outline-offset:-2px}
@@ -21,6 +24,7 @@
 .panorama small{display:block;font-size:13px;color:#fff8ee;margin-bottom:5px}
 .panorama button{display:grid;place-items:center;border-radius:50%;width:54px;height:54px;flex:none;background:#fffaf2;color:#34221c;box-shadow:0 4px 24px #36251f26}
 .panorama button:hover:enabled{background:white;transform:scale(1.05)}
+.catalog .skipped{display:block;margin:0 6px 8px;line-height:1.55}
 .catalog .song-row{gap:18px;border-color:var(--line)}
 .catalog .track{padding:10px 8px;gap:16px}
 .catalog .track .mini{height:46px;width:46px}
@@ -40,13 +44,15 @@
 #dock .mini{width:50px;height:50px}
 #dock .transport{display:contents}
 #dock .transport .middle{grid-area:1/2}
-#dock .mode-picker,#dock .qbtn{grid-area:1/3;justify-self:end}
-#dock .mode-picker{margin-right:62px}
+#dock .minor,#dock .mode-picker{grid-area:1/3;justify-self:end}
+#dock .mode-picker{margin-right:150px}
+#dock .level-btn{margin-right:100px}
+#dock .comments-btn{margin-right:50px}
 #dock .middle{gap:15px}
 #dock .go{width:48px;height:48px}
 #dock .skip svg,#dock .go svg{width:22px}
 #library-problem{font-size:13px;color:var(--accent);background:var(--peach);padding:8px;overflow-wrap:anywhere}
-body:has(.browsing)>#toast:not(.mode-notice){bottom:calc(102px + env(safe-area-inset-bottom))}
+body:has(.browsing:not(.raised))>#toast:not(.mode-notice){bottom:calc(102px + env(safe-area-inset-bottom))}
 @media(max-width:920px){
  #dock .middle{gap:4px}
  #dock{gap:10px}
@@ -73,16 +79,27 @@ body:has(.browsing)>#toast:not(.mode-notice){bottom:calc(102px + env(safe-area-i
  #dock .mini{width:42px;height:42px}
  #dock .mode-picker,#dock [data-do=previous]{display:none}
  #dock .transport{display:flex;margin:0}
- #dock .qbtn{margin:0}
+ #dock .minor{margin:0}
+ #dock .level-btn{order:1}
+ #dock .comments-btn{order:2}
+ #dock .qbtn{order:3}
  #dock .go{width:44px;height:44px}
  #dock .middle,#dock .transport{gap:0}
  #dock .qbtn small{display:none}
- body:has(.browsing)>#toast:not(.mode-notice){bottom:calc(145px + env(safe-area-inset-bottom))}
+}
+@media(max-width:525px){
+ .categories [data-category] span:first-of-type{display:none}
+ .categories .compact{display:inline}
+ .categories [data-category]{min-width:44px;justify-content:center}
+}
+@media(max-width:420px){
+ #dock .comments-btn{display:none}
 }
 @media(max-width:359px){
  .categories button{padding-inline:2px}
  .catalog .song-row{gap:4px}
- #dock .mini{width:36px;height:36px}
+ #dock .mini{display:none}
+ #dock .minor,#dock .skip{width:41px}
 }
 @media(max-height:510px){
  .categories{padding:0}

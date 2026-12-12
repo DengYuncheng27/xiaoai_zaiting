@@ -18,7 +18,7 @@ import (
 const maxSize = 32 << 20
 const prime = 48 << 10
 
-var ErrDownload = errors.New("未能从网易云读取音频，请稍后再试")
+var ErrDownload = errors.New("未能从音乐平台读取音频，请稍后再试")
 var ErrFormat = errors.New("这首歌没有可用的 MP3 音频")
 var ErrSeek = errors.New("这首歌暂时无法跳到这个位置")
 
@@ -88,11 +88,10 @@ func (r reader) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func allowed(u *url.URL) bool {
-	h := strings.ToLower(u.Hostname())
-	return u.Scheme == "https" && u.User == nil && u.Port() == "" && (strings.HasSuffix(h, ".music.126.net") || h == "music.163.com" || strings.HasSuffix(h, ".music.163.com"))
+	return u.Scheme == "https" && u.User == nil && u.Port() == "" && online.AudioOrigin(u.Hostname()) != ""
 }
 
-// Open does not send a NetEase session cookie to the CDN. It buffers just
+// Open does not send a music platform session cookie to the CDN. It buffers just
 // enough for playback to start, then reads ahead while the speaker listens.
 func Open(ctx context.Context, raw string) (*Clip, error) {
 	u, err := url.Parse(raw)
@@ -106,9 +105,10 @@ func Open(ctx context.Context, raw string) (*Clip, error) {
 		return nil, ErrDownload
 	}
 	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) > 3 || !allowed(req.URL) {
+		if len(via) > 3 || !allowed(req.URL) || online.AudioOrigin(req.URL.Hostname()) != online.AudioOrigin(u.Hostname()) {
 			return ErrDownload
 		}
+		req.Header.Set("Referer", online.AudioOrigin(u.Hostname()))
 		return nil
 	}}
 	return download(ctx, client, u.String())
@@ -126,7 +126,7 @@ func download(ctx context.Context, client *http.Client, raw string) (*Clip, erro
 		return nil, ErrDownload
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
-	req.Header.Set("Referer", "https://music.163.com/")
+	req.Header.Set("Referer", online.AudioOrigin(req.URL.Hostname()))
 	req.Header.Set("Accept-Encoding", "identity")
 	rsp, err := client.Do(req)
 	if err != nil {

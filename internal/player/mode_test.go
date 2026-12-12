@@ -104,7 +104,7 @@ func TestLongShuffleAndRemoval(t *testing.T) {
 		list.Songs = append(list.Songs, music.Song{ID: fmt.Sprint(i)})
 	}
 	q := Queue{Mode: Shuffle}
-	if err := q.replace(list, "one", 114); err != nil {
+	if err := q.replace(list, "one", 114, false); err != nil {
 		t.Fatal(err)
 	}
 	if q.Current.Slot != 115 || len(q.Next) != 131 {

@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+
+export async function checkSaves(browser,demo,root){
+ const p=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'})
+ const errors=[],writes=[]
+ p.setDefaultTimeout(5000)
+ p.on('pageerror',e=>errors.push(e.message))
+ await p.route('**/*',r=>new URL(r.request().url()).origin===demo?r.continue():r.abort())
+ p.on('request',r=>{
+  if(r.method()==='POST'&&r.url()===demo+'/api/song-save')writes.push(r.postDataJSON())
+ })
+ try{
+  await p.goto(demo)
+  const heart=p.locator('[data-save=heart]'),lists=p.locator('[data-save=list]')
+  const liked=value=>p.locator('[data-save=heart][aria-pressed="'+value+'"]:enabled').waitFor()
+  await liked(true)
+  await p.screenshot({path:root+'/saves-phone.png'})
+  await heart.click()
+  await liked(false)
+  await p.reload()
+  await liked(false)
+  await heart.click()
+  await liked(true)
+  await lists.click()
+  const row=i=>p.locator('.save-row[data-index="'+i+'"]')
+  const wait=(i,state)=>p.locator('.save-row[data-index="'+i+'"][data-status="'+state+'"]').waitFor()
+  await wait(0,'present')
+  await wait(1,'present')
+  await wait(3,'absent')
+  assert.ok(await row(1).isDisabled())
+  await p.screenshot({path:root+'/saves-picker.png'})
+  await row(3).click()
+  await wait(3,'present')
+  assert.ok(await row(3).isDisabled())
+  await p.keyboard.press('Escape')
+  await lists.click()
+  await wait(3,'present')
+  await p.locator('#sheet .close').click()
+  assert.deepEqual(writes,[{song:'4',linked_ms:0,liked:false},{song:'4',linked_ms:0,liked:true},{song:'4',linked_ms:0,list:'102'}])
+  await p.setViewportSize({width:1280,height:800})
+  await p.screenshot({path:root+'/saves-desktop.png'})
+  await p.route(demo+'/api/song-save',r=>r.fulfill({status:502,json:{error:'平台未确认结果'}}))
+  await heart.click()
+  await p.getByText('平台未确认结果',{exact:true}).waitFor()
+  await liked(true)
+  assert.equal(writes.length,4)
+  assert.equal(await p.locator('#hero .deck [data-save]').count(),2)
+  for(const width of [320,360,414,512,513,540,710,768,867,980,1366]){
+   await p.setViewportSize({width,height:width>960?720:812})
+   const rect=await lists.boundingBox(),h=await heart.boundingBox()
+   const type=await p.locator('.type-btn:visible').first().boundingBox({timeout:250}).catch(()=>null)
+   if(type&&type.y<rect.y+rect.height&&type.y+type.height>rect.y)assert.ok(rect.x+rect.width<=type.x+1,'lyrics and save buttons at '+width)
+   assert.ok(h.x>=0&&rect.x+rect.width<=width&&h.x+h.width<=rect.x+1,'visible save controls at '+width)
+   const play=await p.locator('#hero .transport .go').boundingBox()
+   const seek=await p.locator('#progress').boundingBox()
+   assert.ok(h.x+h.width<=play.x&&play.x+play.width<=rect.x&&Math.abs(rect.y-h.y)<1,'flank playback at '+width)
+   const center=b=>b.y+b.height/2
+   const row=width<=512?seek:play
+   assert.ok(Math.abs(center(h)-center(row))<1,'save controls aligned at '+width)
+   const controls=await p.locator('#hero .transport button,#progress').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().toJSON()))
+   for(const b of [h,rect])assert.ok(controls.every(c=>b.x+b.width<=c.left+1||b.x>=c.right-1||b.y+b.height<=c.top+1||b.y>=c.bottom-1),'clear of other controls at '+width)
+   assert.ok(await heart.evaluate(b=>{const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}))
+   assert.ok(await lists.evaluate(b=>{const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}))
+  }
+  assert.deepEqual(errors,[])
+ }finally{await p.close()}
+}

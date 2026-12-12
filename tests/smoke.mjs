@@ -1,9 +1,18 @@
 // Isolated, silent regression tests. Start our own loopback-only demo
 // and a temporary, empty household. Never launch a user's browser profile.
 import assert from 'node:assert/strict'
+import {checkPlatforms} from './platforms.mjs'
+import {checkPlayerUI} from './player-ui.mjs'
+import {checkSinging} from './singing.mjs'
+import {checkWordView} from './word-view.mjs'
+import {checkSaves} from './saves.mjs'
 import {checkTouch} from './touch.mjs'
 import {checkGroup} from './group.mjs'
 import {checkOutputs} from './outputs.mjs'
+import {checkRadio} from './radio.mjs'
+import {checkMobileLyrics} from './mobile-lyrics.mjs'
+import {checkMobileQueue} from './mobile-queue.mjs'
+import {checkMobilePlayer} from './mobile-player.mjs'
 import {checkGuestAccess} from './guest.mjs'
 import {spawn} from 'node:child_process'
 import {createServer} from 'node:net'
@@ -75,14 +84,18 @@ try{
   await p.locator('.catalog [data-all]:enabled').waitFor()
   await b('player').click()
  }
- const command=async()=>{await b('search').click();await b('voice').click()}
+ const command=async()=>{
+  if(!await p.locator('#keyword').isVisible())await b('search').click()
+  await p.locator('.phrase').click()
+  await p.locator('.examples').waitFor()
+ }
  const diagnose=async()=>{await b('settings').click();await p.locator('#sheet [data-do=diagnostics]').click()}
  const setVolume=async v=>{
   await b('volume').click()
   await p.locator('#quick-level').fill(String(v))
   await p.locator('#quick-level:enabled').waitFor()
-  await p.locator('.close').click()
-  await p.locator('.utilities [data-do=volume][aria-label$=" '+v+'"]').waitFor()
+  await p.keyboard.press('Escape')
+  await p.locator('#hero [data-do=volume][aria-label$=" '+v+'"]').waitFor()
  }
  const checkNames=async(width)=>{
   await p.setViewportSize({width,height:820})
@@ -95,7 +108,7 @@ try{
    const samples=['云','小雨','听风者','体验成员','MellowFox','🎵同学','一个超过小屏幕可用空间的家庭成员名字很长很长']
    const output=[]
    for(const name of samples){
-    render({...state,user:{...state.user,name}},state.rooms[0],'',false,true)
+    render({...state,user:{...state.user,name}},state.rooms[0],'',true)
     const el=document.querySelector('.room bdi')
     const button=document.querySelector('.account')
     const box=button.getBoundingClientRect()
@@ -106,7 +119,7 @@ try{
      allLabels:el.textContent==='Kitchen',
      fits:box.left>=logo.right&&box.right<=innerWidth&&document.documentElement.scrollWidth<=innerWidth+1})
    }
-   render(state,state.rooms[0],'',false,true)
+   render(state,state.rooms[0],'',true)
    return output
   })
   for(const item of results){
@@ -115,28 +128,30 @@ try{
    assert.ok(!item.repeated&&item.fits&&item.accessible,'account button at '+width+'px '+JSON.stringify(item))
   }
  }
- const checkReader=async(width,height)=>{
+ const checkPanel=async(width,height)=>{
   await p.setViewportSize({width,height})
   const result=await p.evaluate(()=>{
    const q=sel=>document.querySelector(sel)
    const box=sel=>q(sel).getBoundingClientRect()
-   const btns=[...q('#reader').querySelectorAll('button,select')].filter(b=>b.offsetHeight&& !b.closest('.lyric-lines, .comment-scroll, .lyric-options')).map(b=>b.getBoundingClientRect())
+   const btns=[...q('#hero').querySelectorAll('button,select')].filter(b=>b.offsetHeight&&!b.closest('.lyric-lines, .comment-scroll')).map(b=>b.getBoundingClientRect())
    let collisions=0
    for(let i=0;i<btns.length;i++) for(const b of btns.slice(i+1)){
     const a=btns[i]
     if(Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>1)collisions++
    }
-   return {collisions,noClipping:box('.read-player').bottom<=innerHeight+1&&box('#read-content').bottom<=box('.read-player').top+1&&
-    box('.lyric-lines, .comment-scroll').bottom<=box('.read-player').top+1,
-    overflow:document.documentElement.scrollWidth>innerWidth+1||q('#reader').scrollWidth>innerWidth+1}
+   const content=box('#lyrics:not([hidden]) .lyric-lines,#comments:not([hidden]) .comment-scroll')
+   const deck=box('#hero .deck'),tabs=box('.pages'),bottom=tabs.top>innerHeight*.5?tabs.top:innerHeight
+   return {collisions,noClipping:deck.bottom<=bottom+1&&box('#read-content').bottom<=deck.top+1&&
+    content.height>68&&content.bottom<=deck.top+1&&box('.album').bottom<=deck.top+1,
+    overflow:document.documentElement.scrollWidth>innerWidth+1||q('#hero').scrollWidth>q('#hero').offsetWidth+20}
   })
-  assert.deepEqual(result,{collisions:0,noClipping:true,overflow:false},'reader layout '+width+'x'+height+JSON.stringify(result))
+  assert.deepEqual(result,{collisions:0,noClipping:true,overflow:false},'lyrics or comments layout '+width+'x'+height+JSON.stringify(result))
  }
  const check=async(width,height,name)=>{
   await p.setViewportSize({width,height})
   await p.locator('#hero .go').waitFor()
   const result=await p.evaluate(()=>{
-   const buttons=[...document.querySelectorAll('.transport button,.top button,.tool-btn')].map(b=>b.getBoundingClientRect())
+   const buttons=[...document.querySelectorAll('.transport button,.top button,.type-btn,.lyric-options button')].map(b=>b.getBoundingClientRect())
    let overlapping=0
    for(let i=0;i<buttons.length;i++) for(const b of buttons.slice(i+1)){
     const a=buttons[i]
@@ -254,10 +269,11 @@ try{
  await p.keyboard.press('ArrowDown')
  await p.keyboard.press('Enter')
  await p.locator('#hero [data-mode=loop]').waitFor()
- await p.locator('.cover-zoom').click()
+ assert.equal(await p.locator('#reader,#reading-progress,.cover-zoom,.excerpt').count(),0)
+ assert.equal(await p.getByRole('slider',{name:'播放进度'}).count(),1)
  await p.locator('.lyric-lines [aria-current=true]').waitFor()
  await delay(200)
- assert.equal(await p.locator('.read-art').evaluate(el=>el.getAnimations().length),0,'reduced motion')
+ assert.equal(await p.locator('.lyric-frame').evaluate(el=>el.getAnimations().length),0,'reduced motion')
  await shot('lyrics')
  await b('queue').click()
  await p.locator('#queue-mode').click()
@@ -270,21 +286,24 @@ try{
  await p.locator('#queue-mode[data-mode=shuffle]').waitFor()
  await p.goBack()
  await p.locator('#sheet').waitFor({state:'hidden'})
- await p.locator('#reader [data-mode=shuffle]').waitFor()
- await p.locator('#reader [data-mode=shuffle]').click()
- await p.locator('#reader [data-mode=order]').waitFor()
- await p.locator('#reader [data-mode=order]').click()
- await p.locator('#reader [data-mode=loop]').waitFor()
- for(const dims of [[320,630],[360,740],[390,844],[760,880],[761,600],[820,410],[1050,760],[1440,900]])await checkReader(...dims)
+ await p.locator('#hero [data-mode=shuffle]').waitFor()
+ await p.locator('#hero [data-mode=shuffle]').click()
+ await p.locator('#hero [data-mode=order]').waitFor()
+ await p.locator('#hero [data-mode=order]').click()
+ await p.locator('#hero [data-mode=loop]').waitFor()
+ for(const dims of [[320,630],[360,740],[390,844],[760,880],[761,600],[820,410],[1050,760],[1440,900]])await checkPanel(...dims)
  await p.locator('.lyric-lines').dispatchEvent('wheel')
  await p.locator('[data-read=follow]').click()
+ assert.ok(await p.locator('.lyric-options').isHidden())
+ await p.locator('.type-btn').click()
  await p.locator('[data-read=translate]').click()
  await p.locator('.lyric-lines:not(.translated)').waitFor()
  await p.locator('[data-read=translate]').click()
- await p.locator('[data-read=comments]').click()
+ await p.keyboard.press('Escape')
+ await b('comments').click()
  await p.locator('.comments article').first().waitFor()
  await shot('comments')
- for(const dims of [[320,620],[390,720],[740,400],[761,600],[1440,900]])await checkReader(...dims)
+ for(const dims of [[320,620],[390,720],[740,400],[761,600],[1440,900]])await checkPanel(...dims)
  await p.locator('[data-read=more]').click()
  await p.locator('.comments article').nth(7).waitFor()
  await p.setViewportSize({width:390,height:844})
@@ -298,26 +317,28 @@ try{
  await p.locator('[data-read=lyrics]').click()
  await p.locator('.lyric-lines [aria-current=true]').waitFor()
  await shot('lyrics-phone')
- await p.locator('[data-read=comments]').click()
+ await b('comments').click()
  assert.equal(await p.locator('[data-read=new]').getAttribute('aria-pressed'),'true')
  await p.locator('[data-read=hot]').click()
  assert.equal(await p.locator('.comments article').count(),8)
  assert.equal(await scrollComments.evaluate(el=>el.scrollTop),offset)
  await p.locator('[data-read=lyrics]').click()
+ await p.locator('.type-btn').click()
  await p.locator('[data-read=timing]').click()
  await p.locator('[data-read=earlier]').click()
  await p.locator('[data-read=reset]').filter({hasText:'提前'}).waitFor()
  await p.locator('[data-read=reset]').click()
  await p.locator('[data-read=timing]').click()
- await p.locator('[data-read=size]').click()
+ await p.locator('[data-read=size][data-size="1"]').click()
+ await p.keyboard.press('Escape')
+ await p.locator('.lyric-options').waitFor({state:'hidden'})
  await p.locator('[data-line="14"]').click()
  await p.locator('.lyric-lines [data-line="14"][aria-current=true]').waitFor()
- await p.locator('#read-back').click()
  await p.locator('#elapsed').filter({hasText:'0:56'}).waitFor()
  await pickMode('order')
  await p.locator('#hero [data-mode=order]').waitFor()
  await b('toggle').click()
- await p.locator('#status').filter({hasText:'正在播放'}).waitFor()
+ await p.locator('#hero.playing .go[aria-label=暂停]:enabled').waitFor()
  await p.setViewportSize({width:1366,height:840})
  await p.mouse.move(0,0)
  await shot('playing')
@@ -326,8 +347,8 @@ try{
  await p.locator('#elapsed').filter({hasText:'2:11'}).waitFor()
  await delay(250)
  await command()
- await p.locator('#request input').fill('播放邓紫棋的泡沫')
- await p.locator('#request button').click()
+ await p.locator('#keyword').fill('播放邓紫棋的泡沫')
+ await p.locator('.send-phrase').click()
  await p.locator('h1').filter({hasText:'泡沫'}).waitFor()
  await b('next').click()
  await p.locator('h1').filter({hasText:'晚风'}).waitFor()
@@ -335,9 +356,9 @@ try{
  await p.locator('input[type=search]').fill('成都')
  await p.locator('[data-add="0"]').click()
  await p.locator('#toast').filter({hasText:'已加入待播'}).waitFor()
- await p.locator('.close').click()
+ await p.locator('.find-back').click()
  await b('queue').click()
- await p.locator('.song-row').first().filter({hasText:'成都'}).waitFor()
+ await p.locator('#up-next .song-row').first().filter({hasText:'成都'}).waitFor()
  await p.locator('#up-next .subhead').filter({hasText:'预约播放'}).waitFor()
  await p.locator('#up-next .subhead').filter({hasText:'继续播放 · 每日推荐'}).waitFor()
  assert.equal(await p.locator('#up-next [data-song="2"]').count(),1)
@@ -346,16 +367,17 @@ try{
  await shot('mode-queue')
  await p.locator('[data-choice=shuffle]').click()
  await p.locator('#queue-mode[data-mode=shuffle]').waitFor()
- assert.match(await p.locator('.song-row').first().textContent(),/成都/)
+ assert.match(await p.locator('#up-next .song-row').first().textContent(),/成都/)
  await p.locator('#queue-mode').click()
  await p.locator('[data-choice=order]').click()
  await p.locator('#queue-mode[data-mode=order]').waitFor()
- assert.match(await p.locator('.song-row').first().textContent(),/成都/)
+ assert.match(await p.locator('#up-next .song-row').first().textContent(),/成都/)
  await shot('queue')
  await p.locator('.end-mode').click()
  await p.locator('[aria-checked=true]').waitFor()
+ await p.locator('#hero .slider-row [role=status]').filter({hasText:'播完这首就停'}).waitFor()
  await p.locator('[data-remove="0"]').click()
- await p.locator('.song-row').first().filter({hasText:'旅行的意义'}).waitFor()
+ await p.locator('#up-next .song-row').first().filter({hasText:'旅行的意义'}).waitFor()
  await p.locator('.close').click()
  await openLibrary('daily')
  await p.locator('#dock .song-info').filter({hasText:'晚风'}).waitFor()
@@ -383,7 +405,9 @@ try{
  await p.locator('[data-all]').click()
  await p.locator('#dock .mini-now').waitFor()
  await b('player').click()
- await p.locator('#source').filter({hasText:'傍晚的散步'}).waitFor()
+ await b('queue').click()
+ await p.locator('#queue-view .now-row').filter({hasText:'傍晚的散步'}).waitFor()
+ await p.locator('.close').click()
  await b('library').click()
  await p.locator('.panorama h2').filter({hasText:'傍晚的散步'}).waitFor()
  await b('player').click()
@@ -391,7 +415,7 @@ try{
  await p.locator('h1').filter({hasText:'晴天'}).waitFor()
  await setVolume(42)
  await startFrom('liked')
- await p.locator('#status').filter({hasText:'正在播放'}).waitFor()
+ await p.locator('#hero.playing .go[aria-label=暂停]:enabled').waitFor()
  await p.reload()
  await p.locator('.room[data-output=study]').waitFor()
  await diagnose()
@@ -411,7 +435,7 @@ try{
  await p.locator('#empty-hint').filter({hasText:'这台设备'}).waitFor()
  await startFrom('liked')
  const playing=()=>p.locator('[data-do=toggle][aria-label=暂停]:visible:enabled').first().waitFor()
- const paused=()=>p.locator('#status').filter({hasText:'已暂停'}).waitFor()
+ const paused=()=>p.locator('#hero:not(.playing) .go[aria-label=播放]:enabled').waitFor()
  await playing()
  await p.locator('h1').filter({hasText:'晴天'}).waitFor()
  await p.waitForFunction(()=>Number(document.querySelector('#progress').value)>200)
@@ -432,28 +456,26 @@ try{
  await p.locator('h1').filter({hasText:'晴天'}).waitFor()
  await playing()
  await setVolume(32)
- await b('lyrics').click()
  await p.locator('.lyric-lines').waitFor()
  await pickMode('one')
- await p.locator('#reader [data-mode=one]').waitFor()
- await p.locator('#reading-progress').fill('268550')
- await p.waitForFunction(()=>document.querySelector('#reader .read-meta h2')?.textContent==='晴天'&&+document.querySelector('#reading-progress').value<2000&&document.querySelector('#status').textContent==='正在播放')
+ await p.locator('#hero [data-mode=one]').waitFor()
+ await p.locator('#progress').fill('268550')
+ await p.waitForFunction(()=>document.querySelector('#hero h1')?.textContent==='晴天'&&+document.querySelector('#progress').value<2000&&document.querySelector('#hero').classList.contains('playing'))
  await b('next').click()
- await p.locator('.read-meta h2').filter({hasText:'泡沫'}).waitFor()
+ await p.locator('#hero h1').filter({hasText:'泡沫'}).waitFor()
  await playing()
  await b('previous').click()
- await p.locator('.read-meta h2').filter({hasText:'晴天'}).waitFor()
+ await p.locator('#hero h1').filter({hasText:'晴天'}).waitFor()
  await playing()
  await pickMode('order')
- await p.locator('#reader [data-mode=order]').waitFor()
- await p.keyboard.press('Escape')
- await p.locator('#reader').waitFor({state:'detached'})
+ await p.locator('#hero [data-mode=order]').waitFor()
+ assert.ok(await p.locator('#hero .lyric-lines').isVisible())
  await command()
- await p.locator('#request input').fill('下一首播放成都')
- await p.locator('#request button').click()
- await p.locator('#sheet').waitFor({state:'hidden'})
+ await p.locator('#keyword').fill('下一首播放成都')
+ await p.locator('.send-phrase').click()
+  await p.locator('.send-phrase').waitFor({state:'hidden'})
  await b('queue').click()
- await p.locator('.song-row').first().filter({hasText:'成都'}).waitFor()
+ await p.locator('#up-next .song-row').first().filter({hasText:'成都'}).waitFor()
  await p.locator('.close').click()
  await b('next').click()
  await p.locator('h1').filter({hasText:'成都'}).waitFor()
@@ -512,8 +534,8 @@ try{
  await p.locator('#trace-steps [data-state=warn]').filter({hasText:'只有试听版本'}).waitFor()
  await p.locator('.close').click()
  await command()
- await p.locator('#request input').fill('播放邓紫棋的泡沫')
- await p.locator('#request button').click()
+ await p.locator('#keyword').fill('播放邓紫棋的泡沫')
+ await p.locator('.send-phrase').click()
  await p.locator('h1').filter({hasText:'泡沫'}).waitFor()
  await playing()
  await diagnose()
@@ -527,19 +549,19 @@ try{
  await b('toggle').click()
  await paused()
  await p.route('**/api/lyrics?*',r=>r.fulfill({status:502,json:{error:'歌词暂时不可用'}}),{times:1})
- await b('lyrics').click()
+ await p.reload()
  await p.locator('.read-message').filter({hasText:'暂时不可用'}).waitFor()
  await p.locator('[data-read=retry]').click()
  await p.locator('.lyric-lines').waitFor()
  const originalId=new URL(paths.findLast(s=>s.startsWith('/api/lyrics?')),'http://localhost').searchParams.get('id')
- await p.locator('#read-back').click()
  const matchRoute=async r=>{
   const query=new URL(r.request().url()).searchParams
   assert.equal(query.get('id'),originalId)
   return r.fulfill({json:query.get('match')==='1'?{original:'[00:01.00]匹配到的歌词',fromAlbum:'其他专辑 <img src=x>'}:{original:'',canMatch:true}})
  }
  await p.route('**/api/lyrics?*',matchRoute)
- await b('lyrics').click()
+ await p.reload()
+ await p.locator('.read-message').filter({hasText:'同版'}).waitFor()
  await p.locator('[data-read=match]').click()
  await p.locator('.lyric-source span').filter({hasText:'其他专辑 <img src=x>'}).waitFor()
  assert.equal(await p.locator('.lyric-source img').count(),0)
@@ -548,13 +570,13 @@ try{
  await p.locator('[data-read=match]').waitFor()
  await p.unroute('**/api/lyrics?*',matchRoute)
  await p.route('**/api/comments?*',r=>r.fulfill({json:{total:1,items:[{id:'123',name:'<i>匿名</i>',likes:0,text:'<img src=x> & <script>Bad()</script>'}]}}),{times:1})
- await p.locator('[data-read=comments]').click()
+ await b('comments').click()
  await p.locator('.comments p').filter({hasText:'<img src=x>'}).waitFor()
  assert.equal(await p.locator('.comments img, .comments script, .comments i').count(),0)
  assert.equal(new URL(paths.findLast(s=>s.startsWith('/api/comments?')),'http://localhost').searchParams.get('id'),originalId)
- assert.equal(await p.locator('.read-meta h2').textContent(),'泡沫')
+ assert.equal(await p.locator('#hero h1').textContent(),'泡沫')
  await p.goBack()
- await p.locator('#reader').waitFor({state:'detached'})
+ await p.locator('#lyrics [data-read=match]').waitFor()
  await paused()
  assert.ok(paths.includes('/api/local/prepare')&&paths.includes('/api/local/interpret')&&paths.some(s=>s.endsWith('.wav')))
  assert.ok(!paths.some(s=>s==='/api/action'||s.startsWith('/stream/')),'browser player touched a speaker')
@@ -566,15 +588,15 @@ try{
   await p.setViewportSize({width,height:810})
   const transit=await p.evaluate(()=>{
    const q=sel=>document.querySelector(sel)
-   const journey=el=>el.getAnimations().some(a=>a.effect.getKeyframes().some(frame=>frame.transform?.includes('translate')))
-   const start=window.scrollY
-   q('.cover-zoom').click()
-   const entering=journey(q('.read-art'))
-   q('#read-back').click()
-   return [entering,journey(q('.label')),Math.abs(window.scrollY-start)<2]
+   const album=q('.record'),transport=q('#hero .transport'),progress=q('#progress')
+   const start=window.scrollY,bottom=progress.getBoundingClientRect().top
+   q('#hero .comments-btn').click()
+   const entering=q('.comment-scroll').getAnimations().some(a=>a.animationName==='read-in')
+   q('#hero .comments-btn').click()
+   return [entering,q('.record')===album,q('#hero .transport')===transport,progress===q('#progress'),
+    Math.abs(window.scrollY-start)<2,Math.abs(progress.getBoundingClientRect().top-bottom)<1]
   })
-  assert.deepEqual(transit,[true,true,true],'round-trip cover '+width)
-  await p.waitForFunction(()=>!document.querySelector('.label').getAnimations().length)
+  assert.deepEqual(transit,[true,true,true,true,true,true],'comments keep one player at '+width)
  }
  await b('toggle').click()
  await playing()
@@ -588,9 +610,9 @@ try{
  // the actual HTML audio player, with silent media on loopback only.
  const requestSong=async phrase=>{
   await command()
-  await p.locator('#request input').fill(phrase)
-  await p.locator('#request button').click()
-  await p.locator('#sheet').waitFor({state:'hidden'})
+  await p.locator('#keyword').fill(phrase)
+  await p.locator('.send-phrase').click()
+  await p.locator('.send-phrase').waitFor({state:'hidden'})
  }
  const trackIs=title=>p.locator('h1').filter({hasText:title}).waitFor()
  for(const id of ['local','living']){
@@ -633,10 +655,45 @@ try{
   await b('toggle').click()
   await paused()
  }
+ // Navigating to the station never starts audio. An explicit play or
+ // voice command still targets the selected output.
+ for(const id of ['local','living']){
+  await chooseOutput(id)
+  await openLibrary('daily')
+  await p.locator('[data-category=mix]').click()
+  await p.locator('[data-radio-play=start]').click()
+  await p.locator('[data-radio-play=pause]:enabled').waitFor()
+  await b('player').click()
+  await playing()
+  await b('queue').click()
+  await p.locator('.now-row').filter({hasText:'随便听听'}).waitFor()
+  assert.equal(await p.locator('#up-next .mix-reason').count(),9)
+  assert.deepEqual(await p.locator('#up-next .mix-reason').evaluateAll(rows=>rows.flatMap((el,i)=>el.classList.contains('fresh')?[i+2]:[])),[3,6,9])
+  const expected=await p.locator('#up-next .song-info b').first().textContent()
+  if(id==='local')await shot('mix-queue')
+  await p.locator('.close:visible').first().click()
+  await requestSong('播放夜曲')
+  await trackIs('夜曲')
+  await b('library').click()
+  await p.locator('.station-kicker').filter({hasText:'临时点歌'}).waitFor()
+  await p.locator('.station-caption').filter({hasText:'夜曲'}).waitFor()
+  await b('player').click()
+  await b('next').click()
+  await trackIs(expected)
+  await requestSong('随便放点音乐')
+  await playing()
+  await b('queue').click()
+  await p.locator('.now-row').filter({hasText:'随便听听'}).waitFor()
+  assert.equal(await p.locator('#up-next .mix-reason.fresh').count(),3)
+  await p.locator('.close:visible').first().click()
+  await b('toggle').click()
+  await paused()
+ }
+ console.log('OK: station, voice, 7:3, temporary request and return on both outputs')
  await p.goto(local+'/#setup='+readFileSync(temp+'/setup.txt','utf-8').trim())
  await p.locator('[name=name]').fill('本地测试')
  await p.locator('[type=password]').fill('not-a-real-test-account')
- await p.locator('button[type=submit]').click()
+ await p.locator('button[type=submit]:visible').click()
  await p.locator('h1').filter({hasText:'今天听点什么？'}).waitFor()
  await shot('empty')
  await checkGuestAccess(browser,p,local,root)
@@ -648,7 +705,7 @@ try{
  await p.locator('#invite').click()
  await p.locator('[name=name]').fill('访客')
  await p.locator('[type=password]').fill('not-a-real-test-password')
- await p.locator('button[type=submit]').click()
+ await p.locator('button[type=submit]:visible').click()
  await p.locator('#sheet').waitFor({state:'hidden'})
  await b('settings').click()
  await p.locator('.setting-row').filter({hasText:'访客'}).waitFor()
@@ -660,7 +717,7 @@ try{
  let saved
  await p.route(local+'/api/state',async route=>{
   const response=await route.fetch(),s=await response.json()
-  if(s.user)Object.assign(s,{mi:true,music:{linked:true,linked_ms:123},rooms:[speaker]})
+  if(s.user)Object.assign(s,{mi:true,music:{linked:true,linked_ms:123},platforms:[{id:'netease',label:'网易云音乐',linked:true,linked_ms:123}],defaultProvider:'netease',rooms:[speaker]})
   await route.fulfill({response,json:s})
  })
  await p.route(local+'/api/speaker',async route=>{
@@ -701,10 +758,10 @@ try{
  await p.locator('h1').filter({hasText:'欢迎回家'}).waitFor()
  await p.locator('[name=name]').fill('访客')
  await p.locator('[type=password]').fill('not-a-real-test-password')
- await p.locator('button[type=submit]').click()
+ await p.locator('button[type=submit]:visible').click()
  await p.locator('.room[data-output="demo-speaker"]').waitFor()
  await p.route(local+'/api/library?*',r=>r.fulfill({json:{songs:[]}}))
- await b('library').click()
+ await p.locator('#dock.idle .mini-now').waitFor()
  await p.locator('[data-category=daily]').waitFor()
  await b('settings').click()
  const adminOnly='[data-link="music"],[data-link="mi"],[data-speaker],[data-unlink],#invite'
@@ -713,7 +770,7 @@ try{
  await p.unroute(local+'/api/state')
  await p.unroute(local+'/api/speaker')
  await p.reload()
- await b('library').click()
+ await p.locator('#dock.idle .mini-now').waitFor()
  await p.locator('.link-library').filter({hasText:'请管理员'}).waitFor()
  assert.equal(await p.locator('.link-library button').count(),0)
  await b('settings').click()
@@ -721,15 +778,30 @@ try{
  assert.equal(await p.locator(adminOnly).count(),0)
  await p.locator('[data-link="out"]').click()
  await p.locator('h1').filter({hasText:'欢迎回家'}).waitFor()
+ await checkPlatforms(browser,await serve(),root)
+ await checkRadio(browser,await serve(),root)
+ await checkPlayerUI(browser,await serve(),root)
+ await checkSinging(browser,await serve())
+ await checkWordView(browser,await serve())
+ console.log('OK: inline search, speaker controls, inline lyrics and comments')
+ await checkSaves(browser,await serve(),root)
  await checkTouch(browser,await serve())
+ await checkMobileLyrics(browser,await serve())
+ await checkMobileQueue(browser,await serve())
+ await checkMobilePlayer(browser,await serve())
  if(process.env.ZAITING_WEBKIT==='1'){
   await browser.close()
   browser=await webkit.launch({headless:true})
+  await checkSinging(browser,await serve())
+  await checkWordView(browser,await serve())
   await checkTouch(browser,await serve())
+  await checkMobileLyrics(browser,await serve())
+  await checkMobileQueue(browser,await serve())
+  await checkMobilePlayer(browser,await serve())
   console.log('OK: WebKit touch, volume, seek, IME and back navigation')
  }
  assert.deepEqual(issues,[])
- console.log('OK: touch, Chinese IME, motion, setup, accounts, transport, independent devices, multiroom, lyrics, comments, repeat, auto-advance, trace replay, queue, speech, 9 widths and 13 detail layouts')
+ console.log('OK: touch, Chinese IME, motion, setup, accounts, transport, independent devices, multiroom, lyrics, comments, repeat, auto-advance, trace replay, queue, speech, 9 widths and 13 lyrics and comments layouts')
 }finally{
  await browser?.close()
  for(const child of children)child.kill()
