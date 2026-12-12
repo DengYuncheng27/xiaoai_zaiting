@@ -1,0 +1,104 @@
+/* The pivot and pickup are dimensioned against the diameter of the record.
+   The centre stays fixed while the label turns. Light stays in the room. */
+.record{
+  position:relative;isolation:isolate;aspect-ratio:1;
+  width:85%;max-width:416px;border-radius:50%;
+  --needle:8deg;--motion:cubic-bezier(.22,.71,.26,1);
+}
+.platter,.platter::before,.platter::after,.spindle,.pressing,.label,.label::after,
+.pivot,.bearing,.arm,.arm-tube,.headshell,.rest{
+  position:absolute;border-radius:50%;pointer-events:none;
+}
+.platter{
+  inset:0;
+  background:conic-gradient(from -12deg,#151514 0%,#181816 3%,#272624 7%,#56534f 13%,#272725 16%,#131312 24%,#0c0d0d 32%,#191919 41%,#141413 50%,#22211f 55%,#44423f 62%,#262624 65%,#151514 74%,#0d0e10 83%,#202020 94%,#151514);
+  box-shadow:inset 0 1px 1px #ffffff80,inset 0 0 0 2px #141413,inset 0 0 0 3px #ffebcd30,
+    0 2px 0 #080807,0 4px 3px #251a1166,0 12px 13px -7px #3f291f66,0 28px 40px -15px #632e1660;
+}
+.platter::before{
+  content:"";inset:1.4%;
+  background:
+    radial-gradient(closest-side,transparent 60%,#111 61%,#ffffff13 62%,#0002 64%,#120e0a80 64.4%,transparent 64.9% 74%,#100b0abc 74.35%,#fff2 74.7%,transparent 75.2% 85%,#0e0b0ab0 85.5%,#fff1 86%,transparent 86.6% 94%,#111a 94.5%,transparent 95%),
+    repeating-radial-gradient(closest-side,#0002 0 .45px,#ffeedb28 .8px,#0003 1.35px,#0001 2.55px);
+  box-shadow:inset 0 0 0 1px #0009,0 0 0 1px #fff1;
+}
+.platter::after{
+  content:"";inset:20.4%;background:radial-gradient(closest-side,#141311 91%,transparent 92%);
+  box-shadow:0 0 0 2px #0b080875,inset 0 0 0 1px #ffffff38;
+}
+.pressing{
+  inset:0;z-index:1;animation:turn-record 36s linear infinite paused;
+  background:conic-gradient(from 48deg,transparent 0 42%,#fff1 46%,transparent 47% 92%,#fff1 95%,transparent 96% 100%);
+}
+.playing .pressing{animation-play-state:running}
+@keyframes turn-record{to{transform:rotate(1turn)}}
+.label{inset:22.4%;overflow:hidden;background:var(--accent);box-shadow:0 0 0 1px #0009,0 0 0 3px #0d0c0c80}
+.label img{height:100%;width:100%;object-fit:cover}
+.label::after{content:"";inset:0;box-shadow:inset 0 2px 6px #30221c40,inset 0 0 0 1px #fffaec27}
+.spindle{
+  inset:48.2%;z-index:2;
+  background:radial-gradient(circle at 35% 24%,#fff 6%,#d7d5ca 25%,#939087 60%,#ede9df 78%);
+  box-shadow:0 1px 1px #171611,inset 0 0 0 1px #d7d4c8,0 0 0 2px #130b078c,1px 3px 4px #1d150d7a;
+}
+.pivot{
+  width:14.5%;height:14.5%;top:4%;left:97.75%;z-index:3;
+  background:linear-gradient(126deg,#e9e6df 12%,#afaaa1 40%,#756f67 70%,#c5bfb5);
+  box-shadow:0 1px 0 1px #726d64,1px 5px 7px #3a221e46,2px 12px 14px #56392427;
+}
+.pivot::before,.bearing::before,.bearing::after{
+  content:"";position:absolute;inset:6%;border-radius:50%;
+}
+.pivot::before{background:#262725;box-shadow:inset 2px 2px 4px #000,0 1px #fff9}
+.rest{
+  left:101.9%;top:46.5%;width:11.5%;height:4%;border-radius:30%/50%;
+  background:linear-gradient(#5e5a52,#242321 32%,#131313 66%,#48433e);box-shadow:0 3px 5px #28190952;
+}
+.arm{
+  width:15%;height:60%;left:97.5%;top:11.25%;border-radius:0;z-index:4;transform-origin:50% 0;
+  transform:rotate(-5deg);transition:transform .65s var(--motion);filter:drop-shadow(2px 5px 3px #170f075c);
+}
+.playing .arm{transform:rotate(var(--needle))}
+.arm-tube{
+  inset:0 42.5% 21%;border-radius:0 0 40% 40% / 0 0 3% 3%;
+  background:linear-gradient(90deg,#5b5955,#b0aaa2 10%,#fffdf5 27%,#d5d0c7 47%,#838078 77%,#52514e 90%,#cfcbc5);
+  box-shadow:0 0 1px #241e16;
+}
+.arm-tube::before{
+  content:"";position:absolute;inset:0 -26% 77%;border-radius:0 0 2px 2px;
+  background:linear-gradient(90deg,#131314,#52514e 33%,#1e1d1a 67%,#0d0d0d);
+  box-shadow:0 1px #999,0 3px #171612;
+}
+.bearing{
+  width:70%;height:17.5%;left:15%;top:-8.75%;
+  background:conic-gradient(from 14deg,#aca9a2,#f7f6ec,#85837c,#efebe2,#86837a,#fbfaf3,#aaa69c);
+  box-shadow:0 1px 2px #050402,0 0 0 1px #8c8a83;
+}
+.bearing::before{inset:16%;background:linear-gradient(110deg,#444441,#1a1917 70%);box-shadow:0 1px #fff8,inset 0 1px 1px #000}
+.bearing::after{inset:39%;background:linear-gradient(45deg,#aaa69e,#fff 36%,#777 39% 56%,#e9e7e0 62%,#777)}
+.headshell{
+  top:75%;left:32%;height:23%;width:36%;border-radius:22% 22% 12% 12% / 11% 11% 6% 6%;transform:rotate(24deg);transform-origin:50% 7%;
+  background:linear-gradient(90deg,#151515,#52504e 18%,#302e2d 40%,#171615 87%,#33332f);
+  box-shadow:0 1px #140e0a,0 4px 6px #20140f5e;
+}
+.headshell::before,.headshell::after{content:"";position:absolute}
+.headshell::before{
+  inset:9% 29% 67%;background:linear-gradient(90deg,#868178,#ede6d9,#757169);
+  border-radius:2px;box-shadow:0 1px 1px #0008;
+}
+.headshell::after{
+  inset:76% -2% 0;border-radius:1px 1px 25% 25%;
+  background:linear-gradient(90deg,#9b2614,#ff7044 22%,#e3461c 60%,#992518);
+  box-shadow:0 2px 2px #100d09aa;
+}
+.headshell i{
+  position:absolute;left:78%;top:46%;width:113%;height:10%;border-radius:0 3px 3px 0;
+  background:linear-gradient(#b6b1a8,#fff7e9,#706c63);box-shadow:0 1px #333;
+}
+.record .cover-zoom{
+  position:absolute;inset:0;z-index:5;border-radius:50%;padding:0;
+  display:grid;place-items:center;opacity:0;transition:opacity .24s;
+}
+.record .cover-zoom:focus-visible,.record .cover-zoom:hover:enabled{opacity:1;background:transparent}
+.record .cover-zoom svg{background:#1d1b19b8;color:#fff;box-sizing:content-box;padding:12px;border-radius:50%}
+.record .cover-zoom:active:enabled{transform:none}
+@media(prefers-reduced-motion:reduce){.pressing{animation:none}.arm{transition:none}}

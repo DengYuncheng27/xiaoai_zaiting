@@ -1,0 +1,31 @@
+/* Elevation and interaction shared by the remote and the song reader. */
+.choice-menu{
+ --pick:#cf402d;--hover:#3724120b;--checked:#ffeee6;--soft-text:#80786e;
+ position:fixed;inset:auto;z-index:30;overflow-y:auto;overscroll-behavior:contain;
+ margin:0;padding:6px;border:1px solid #30251e10;border-radius:19px;color:#2b2926;
+ box-shadow:0 18px 48px -12px #271a1450,0 2px 8px #3318060c;
+ background:#fffdf9f9;backdrop-filter:blur(22px);scrollbar-width:thin;
+ animation:menu-in .17s ease-out;
+}
+.choice-menu.in-reader{
+ --hover:#ffffff10;--checked:#ffffff20;--pick:#ffd9c7;--soft-text:#fffc;
+ background:#2c2726f7;color:white;border-color:#ffffff1f;
+}
+.choice-title{font-size:12px;color:var(--soft-text);font-weight:550;padding:9px 13px 8px}
+.choice-menu button{display:flex;align-items:center;gap:13px;width:100%;padding:11px 13px;min-height:45px;border-radius:13px;text-align:left}
+.choice-menu button>svg,.choice-check{flex:none}
+.choice-word{flex:auto;display:grid;min-width:0;gap:3px;line-height:1.45}
+.choice-word b{font-size:14px;font-weight:550;overflow-wrap:anywhere}
+.choice-word small{font-size:12px;color:var(--soft-text);overflow-wrap:anywhere}
+.choice-check{opacity:0;color:var(--pick)}
+.choice-menu button:hover:enabled,.choice-menu button:focus-visible{background:var(--hover);outline-offset:-3px}
+.choice-menu button[aria-checked=true]{background:var(--checked);color:var(--pick)}
+.choice-menu [aria-checked=true] .choice-check{opacity:1}
+.choice-menu.stretch button{gap:10px}
+.choice-field{display:flex;align-items:center;min-height:46px;gap:9px;justify-content:space-between;padding-inline:14px;width:100%;border:1px solid var(--line);font-size:14px;text-align:left}
+.choice-field[aria-expanded=true]{background:var(--soft);border-color:#d8d1c8}
+.choice-field svg{flex:none;transition:transform .16s}
+.choice-field[aria-expanded=true] svg{transform:rotate(180deg)}
+.choice-field span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+@keyframes menu-in{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.choice-menu{animation:none}}

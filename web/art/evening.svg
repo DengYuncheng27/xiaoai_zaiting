@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="240" viewBox="0 0 1120 240" preserveAspectRatio="none">
+ <defs>
+  <linearGradient id="sky" x2="0.2" y2="1">
+   <stop stop-color="#ab6a5a"/><stop offset=".46" stop-color="#eb9968"/><stop offset=".78" stop-color="#ffcc8b"/><stop offset="1" stop-color="#bf7562"/>
+  </linearGradient>
+  <radialGradient id="halo"><stop stop-color="#fff2ad" stop-opacity=".86"/><stop offset="1" stop-color="#f6a555" stop-opacity="0"/></radialGradient>
+  <linearGradient id="lake" x2="0" y2="1"><stop stop-color="#f2b37d"/><stop offset="1" stop-color="#785c59"/></linearGradient>
+  <filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".53" numOctaves="3" stitchTiles="stitch"/></filter>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1120v240H0z"/>
+ <ellipse cx="810" cy="101" rx="270" ry="224" fill="url(#halo)"/>
+ <circle cx="810" cy="99" r="45" fill="#fff4c6"/>
+ <path fill="#cc765a" opacity=".5" d="M0 65Q157 18 310 99L410 74 472 100 535 91 605 117 666 88 734 123 790 140 893 95 941 117 1069 69 1120 67V222H0Z"/>
+ <path fill="#a65e4f" d="M0 34L225 60 323 107 410 99 554 147 660 127 728 151 766 156 855 133 889 138 982 96 1049 97 1120 59V240H0Z"/>
+ <path fill="#754d47" d="M0 65L115 34 249 70 300 101 363 95 406 119 517 154 611 152 695 176 775 180 914 163 1062 107 1120 83V240H0Z"/>
+ <path fill="url(#lake)" d="M0 177H1120V240H0Z"/>
+ <path stroke="#ffdda1" opacity=".85" stroke-width="2" d="M769 181h89m-110 4h83m-22 5h57m-92 4h43m-34 6h55m-10 5h26m-84 0h31m5 5h41m-65 7h39m-29 8h37m-14 9h27"/>
+ <path fill="#513f3c" d="M0 12L98 31 231 111 316 127 355 147 430 157 527 188 677 199 538 211 713 240H0Z"/>
+ <path fill="#393535" d="M0 179L152 149 323 202 417 213 490 240H0ZM1120 110L1056 149 1028 154 967 175 917 183 875 189 994 200 953 210 874 228 852 240H1120Z"/>
+ <g stroke="#583d33" stroke-width="2" fill="none" stroke-linecap="round"><path d="M642 51q8-1 12 5 4-9 15-11M690 39q6 0 9 4 4-7 10-7M699 65q5 0 8 4 2-5 8-7"/></g>
+ <path fill="#fff" filter="url(#paper)" opacity=".1" d="M0 0h1120v240H0z"/>
+</svg>

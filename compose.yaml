@@ -1,0 +1,18 @@
+name: zaiting
+services:
+  app:
+    build: .
+    image: zaiting:home
+    command: ["-mode", "home", "-listen", ":18562", "-data", "/data", "-origin", "${ZAITING_ORIGIN:?Set ZAITING_ORIGIN to your LAN URL}", "-pair-only=${PAIR_ONLY:-false}"]
+    ports:
+      - "${LAN_BIND:-0.0.0.0}:18562:18562"
+    volumes:
+      - private:/data
+    user: "10001:10001"
+    read_only: true
+    restart: unless-stopped
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 20s
+volumes:
+  private:

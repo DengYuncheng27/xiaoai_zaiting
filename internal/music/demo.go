@@ -1,0 +1,98 @@
+package music
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"zaiting/internal/names"
+	"zaiting/internal/online"
+)
+
+// Demo has no network, media or credentials. Its metadata is illustrative.
+type Demo struct{}
+
+var samples = [][4]string{
+	{"晴天", "周杰伦", "叶惠美", "269"},
+	{"成都", "赵雷", "无法长大", "328"},
+	{"泡沫", "G.E.M.邓紫棋", "Xposed", "259"},
+	{"日落大道", "梁博", "迷藏", "264"},
+	{"晚风", "陈婧霏", "晚风", "250"},
+	{"稻香", "周杰伦", "魔杰座", "223"},
+	{"旅行的意义", "陈绮贞", "华丽的冒险", "244"},
+	{"一万次悲伤", "逃跑计划", "世界", "254"},
+	{"七里香", "周杰伦", "七里香", "299"},
+	{"光年之外", "G.E.M.邓紫棋", "光年之外", "235"},
+	{"安河桥", "宋冬野", "安和桥北", "251"},
+	{"形容", "沈以诚", "形容", "231"},
+	{"花海", "周杰伦", "魔杰座", "264"},
+	{"南方姑娘", "赵雷", "赵小雷", "332"},
+	{"慢冷", "梁静茹", "我好吗？", "279"},
+	{"海阔天空", "Beyond", "乐与怒", "326"},
+	{"小半", "陈粒", "小梦大半", "297"},
+	{"夜曲", "周杰伦", "十一月的萧邦", "226"},
+	{"乌梅子酱", "李荣浩", "纵横四海", "257"},
+	{"风吹麦浪", "李健", "想念你", "223"},
+}
+
+func Sample(i int) Song {
+	v := samples[i]
+	t, _ := strconv.Atoi(v[3])
+	return Song{ID: strconv.Itoa(i + 1), Title: v[0], Artist: v[1], Album: v[2], DurationMS: int64(t * 1000), Cover: "/art/" + strconv.Itoa(i%8) + ".svg"}
+}
+func (Demo) Browse(ctx context.Context, member, source, query string) (Collection, error) {
+	type shelf struct {
+		id, name string
+		ids      []int
+	}
+	groups := []shelf{
+		{"daily", "每日推荐", []int{3, 4, 6, 7, 8, 9, 13, 15, 11, 2, 0, 1}},
+		{"liked", "我喜欢的音乐", []int{0, 2, 1, 5, 8, 3, 10, 15, 6}},
+		{"100", "傍晚的散步", []int{4, 13, 3, 12, 11, 7, 15}},
+		{"101", "厨房里的小音乐会", []int{5, 6, 19, 16, 18, 0, 3, 4}},
+		{"102", "客厅的黑胶唱片", []int{7, 9, 10, 12, 14, 17}},
+	}
+	c := Collection{Name: "搜索结果"}
+	for _, g := range groups {
+		if source == "lists" && g.id != "daily" {
+			c.Lists = append(c.Lists, List{ID: g.id, Name: g.name, Count: len(g.ids), Liked: g.id == "liked", Mine: true, Cover: Sample(g.ids[0]).Cover})
+			c.Name = "我的歌单"
+		}
+		if (source == g.id && (source == "daily" || source == "liked")) || (source == "playlist" && g.id == query) || (source == "named" && g.name == query) {
+			c.Name = g.name
+			for _, i := range g.ids {
+				c.Songs = append(c.Songs, Sample(i))
+			}
+			return c, nil
+		}
+	}
+	if source == "lists" {
+		return c, nil
+	}
+	if !slices.Contains([]string{"artist", "search", "song"}, source) {
+		return c, ErrUnknown
+	}
+	for i := range samples {
+		s := Sample(i)
+		match := source == "song" && query == s.ID
+		if source == "artist" && names.ArtistMatch(s.Artist, query) {
+			c.Name = s.Artist + "的歌"
+			match = true
+		}
+		if source == "search" {
+			match = true
+			for _, p := range strings.Fields(query) {
+				if !strings.Contains(names.Norm(s.Title+s.Artist+s.Album), names.Norm(p)) {
+					match = false
+				}
+			}
+		}
+		if match {
+			c.Songs = append(c.Songs, s)
+		}
+	}
+	if len(c.Songs) == 0 && source != "search" {
+		return c, online.ErrEmpty
+	}
+	return c, nil
+}

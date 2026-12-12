@@ -1,0 +1,145 @@
+package home
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+	"zaiting/internal/auth"
+	"zaiting/internal/diagnostic"
+	"zaiting/internal/media"
+	"zaiting/internal/music"
+	"zaiting/internal/online"
+	"zaiting/internal/player"
+)
+
+// This cookie only isolates temporary audio between guest browsers. It is
+// never accepted for login and never creates a stored household session.
+func guestBrowser(w http.ResponseWriter, r *http.Request, secure bool) string {
+	const name = "zt_browser"
+	if c, err := r.Cookie(name); err == nil && c.Value != "" {
+		return c.Value
+	}
+	token := auth.NewToken()
+	http.SetCookie(w, &http.Cookie{Name: name, Value: token, Path: "/api/local/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
+	return token
+}
+
+// Music comes from the household connection. Media leases still belong
+// only to the requesting member, browser session and tab.
+func (a *App) localAPI(w http.ResponseWriter, r *http.Request, u profile, session string) (any, int, error) {
+	if a.cfg.PairOnly {
+		return nil, 403, errors.New("当前处于只读连接模式")
+	}
+	ctx := r.Context()
+	path := strings.TrimPrefix(r.URL.Path, "/api/local/")
+	if !a.cfg.Demo && !a.members.music.Linked() {
+		return nil, 403, online.ErrNotSigned
+	}
+	if r.Method == "GET" || r.Method == "HEAD" {
+		if a.cfg.Demo && strings.HasPrefix(path, "demo/") {
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "demo/"), ".wav")
+			list, err := a.lib.Browse(ctx, u.ID, "song", id)
+			if err != nil || len(list.Songs) != 1 {
+				return nil, 404, online.ErrEmpty
+			}
+			media.Silence(w, r, list.Songs[0].DurationMS)
+			return nil, 0, nil
+		}
+		a.browsers.Serve(w, r, u.ID, session)
+		return nil, 0, nil
+	}
+	// Attach only timings and safe labels. The temporary server-side trace is
+	// discarded after this response and never enters any room's history.
+	var trace diagnostic.Log
+	ctx = trace.Begin(ctx, u.ID, "本机", "网页请求")
+	data, status, err := a.localPost(r.WithContext(ctx), u, session, path)
+	diagnostic.End(ctx, player.Message(err))
+	if err != nil {
+		data = object{"error": player.Message(err)}
+	}
+	if steps := trace.List(u.ID, false)[0].Steps[1:]; len(steps) > 0 {
+		data["steps"] = steps
+	}
+	return data, status, nil
+}
+
+func (a *App) localPost(r *http.Request, u profile, session, path string) (object, int, error) {
+	ctx := r.Context()
+	switch path {
+	case "interpret":
+		var input struct {
+			Phrase string `json:"phrase"`
+		}
+		if decode(r, &input) != nil || utf8.RuneCountInString(input.Phrase) > 180 {
+			return nil, 400, player.ErrInvalid
+		}
+		act, err := player.Interpret(input.Phrase)
+		if err != nil {
+			return nil, 400, err
+		}
+		if act.Source == "request" {
+			song, err := music.Lookup(ctx, a.lib, u.ID, act.Query, act.Artist)
+			if err != nil {
+				return nil, 400, err
+			}
+			return object{"action": object{"kind": act.Kind, "song": song}}, 200, nil
+		}
+		return object{"action": act}, 200, nil
+	case "prepare":
+		var in struct {
+			ID  string `json:"id"`
+			Tab string `json:"tab"`
+		}
+		if decode(r, &in) != nil || len(in.Tab) < 10 || len(in.Tab) > 64 {
+			return nil, 400, player.ErrInvalid
+		}
+		id, err := strconv.ParseInt(in.ID, 10, 64)
+		if err != nil || id < 1 || strconv.FormatInt(id, 10) != in.ID {
+			return nil, 400, player.ErrInvalid
+		}
+		if a.cfg.Demo {
+			if _, err = a.lib.Browse(ctx, u.ID, "song", in.ID); err != nil {
+				return nil, 404, err
+			}
+			return object{"path": "/api/local/demo/" + in.ID + ".wav"}, 200, nil
+		}
+		select {
+		case a.preparing <- struct{}{}:
+			defer func() { <-a.preparing }()
+		case <-ctx.Done():
+			return nil, 408, ctx.Err()
+		}
+		n := a.members.music
+		stamp := n.Account().LinkedMS
+		diagnostic.Start(ctx, "music", "获取完整播放权限", "网易云音乐")
+		raw, err := n.Resolve(ctx, music.Song{ID: in.ID})
+		if err != nil {
+			if errors.Is(err, online.ErrNoAudio) || errors.Is(err, online.ErrRestricted) || errors.Is(err, online.ErrTrial) {
+				return nil, 422, err
+			}
+			return nil, 502, err
+		}
+		diagnostic.Start(ctx, "music", "读取音频开头", "验证 MP3 格式")
+		clip, err := media.Open(ctx, raw)
+		if err != nil {
+			if errors.Is(err, online.ErrNoAudio) {
+				return nil, 422, err
+			}
+			return nil, 502, err
+		}
+		a.linkMu.Lock()
+		defer a.linkMu.Unlock()
+		if u.ID == guestID && !a.members.guestsAllowed() {
+			clip.Close()
+			return nil, 401, errors.New("请先登录家庭账号")
+		}
+		if !n.Linked() || stamp != n.Account().LinkedMS || ctx.Err() != nil {
+			clip.Close()
+			return nil, 403, online.ErrNotSigned
+		}
+		return object{"path": a.browsers.Add(u.ID, session, in.Tab, clip)}, 200, nil
+	}
+	return nil, 404, player.ErrInvalid
+}
