@@ -41,7 +41,12 @@ func (r *Room) Tick(ctx context.Context) {
 	d := st.Current.Song.DurationMS
 	overdue := false
 	if r.device != nil {
-		if r.now().Sub(r.lastReport) < 2200*time.Millisecond {
+		interval := 2200 * time.Millisecond
+		if r.localClock {
+			// Desktop outputs and shared groups report locally.
+			interval = 500 * time.Millisecond
+		}
+		if r.now().Sub(r.lastReport) < interval {
 			return
 		}
 		if r.now().Sub(r.lastReport) > 7*time.Second {
@@ -57,12 +62,24 @@ func (r *Room) Tick(ctx context.Context) {
 			r.endSince = time.Time{}
 			r.missed++
 			if r.missed >= 3 {
+				if r.localClock {
+					r.device.Release()
+				}
 				r.put(r.Snapshot(), false)
 				r.lost(ctx, st.Current, "连续 3 次未能获取音箱状态", "暂时无法确认音箱状态，已保留进度。请检查网络后再继续")
 			}
 			return
 		}
 		r.missed = 0
+		if report.Finished {
+			// A local sender knows exactly when it has drained the last
+			// track. Keep its connections for the next song, if any.
+			r.finishTrack(ctx, st, false)
+			if !r.Status().Playing {
+				r.device.Release()
+			}
+			return
+		}
 		if report.Foreign {
 			r.device.Release()
 			r.put(r.Snapshot(), false)
@@ -109,9 +126,13 @@ func (r *Room) Tick(ctx context.Context) {
 	} else if d == 0 || st.Position < d {
 		return
 	}
+	r.finishTrack(ctx, st, overdue)
+}
+
+func (r *Room) finishTrack(ctx context.Context, st Status, overdue bool) {
 	s := r.Snapshot()
 	s.Ended = true
-	s.Position = d
+	s.Position = st.Current.Song.DurationMS
 	r.put(s, false)
 	if s.Queue.Finish || !s.Queue.HasNext() {
 		return

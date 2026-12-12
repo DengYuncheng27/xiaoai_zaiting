@@ -1,0 +1,5 @@
+# Optional network renderer for the paired computer. Python 3.12.
+pyatv==0.18.0
+# pyatv 0.18 uses the positional SRPClientSession constructor.
+srptools==1.0.1
+zeroconf==0.154.1

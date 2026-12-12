@@ -28,9 +28,11 @@ type Delivery struct {
 }
 type Feedback struct {
 	Playing, Paused, Foreign bool
-	Sent                     bool // the complete audio response, including a seek suffix, has been sent
-	Position                 int64
-	Volume                   int
+	// Finished is an explicit end from a sender that owns the audio clock.
+	Finished bool
+	Sent     bool // the complete audio response, including a seek suffix, has been sent
+	Position int64
+	Volume   int
 }
 
 type Snapshot struct {
@@ -58,11 +60,12 @@ type Status struct {
 	Finish      bool   `json:"finish"`
 }
 type Room struct {
-	log    diagnostic.Log
-	lib    music.Library
-	device Device // nil is a silent timeline
-	path   string
-	now    func() time.Time
+	log        diagnostic.Log
+	localClock bool
+	lib        music.Library
+	device     Device // nil is a silent timeline
+	path       string
+	now        func() time.Time
 	// Only op may perform I/O or mutate playback. mu never spans network I/O,
 	// so status and other rooms stay available during a slow hand-off.
 	commands      sync.Mutex
@@ -104,6 +107,17 @@ func Open(lib music.Library, device Device, path string) (*Room, error) {
 	// A recovered session always waits for explicit resume.
 	return r, nil
 }
+
+// OpenOutput persists the individual queue, but can read a local playback
+// clock frequently without polling a third-party speaker service.
+func OpenOutput(lib music.Library, device Device, path string) (*Room, error) {
+	r, err := Open(lib, device, path)
+	if err == nil {
+		r.localClock = true
+	}
+	return r, err
+}
+
 func (r *Room) position() int64 {
 	p := r.snap.Position
 	if !r.since.IsZero() {
@@ -127,6 +141,16 @@ func (r *Room) Snapshot() Snapshot {
 	s.Position = r.position()
 	s.Queue = s.Queue.clone()
 	return s
+}
+
+// Shared makes a temporary player. A group never consumes or overwrites a
+// member's personal queue, even when switching modes or editing requests.
+func Shared(lib music.Library, device Device, seed Snapshot) *Room {
+	seed.Queue = seed.Queue.clone()
+	if device != nil {
+		seed.Volume = -1
+	}
+	return &Room{lib: lib, device: device, now: time.Now, snap: seed, localClock: true}
 }
 func (r *Room) Recent(member string) []music.Song {
 	r.mu.RLock()
@@ -382,6 +406,15 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		diagnostic.Start(ctx, "output", "调节音量", "")
 		if a.Value < 0 || a.Value > 100 {
 			return ErrInvalid
+		}
+		if a.Source != "" {
+			group, ok := r.device.(interface {
+				MemberVolume(context.Context, string, int) error
+			})
+			if !ok {
+				return ErrInvalid
+			}
+			return group.MemberVolume(ctx, a.Source, int(a.Value))
 		}
 		if r.device != nil {
 			if err := r.device.Volume(ctx, int(a.Value)); err != nil {

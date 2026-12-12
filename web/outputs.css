@@ -1,0 +1,61 @@
+.beta{display:inline-block;vertical-align:middle;font:650 11px/1.45 system-ui,sans-serif;letter-spacing:.025em;padding:1px 6px 2px;border-radius:6px;color:#ad441f;background:#fce2cf;white-space:nowrap}
+.choice-menu.outputs button{padding-block:8px}
+.choice-menu.outputs .choice-word{grid-template-columns:minmax(0,1fr)}
+.choice-menu.outputs .choice-word b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.choice-menu.outputs b:has(.beta){display:flex;align-items:center;gap:6px}
+.choice-menu.outputs .beta{flex:none}
+.choice-menu.outputs [role=menuitem]+[role=menuitem]{margin-top:0}
+.choice-menu.outputs [role=menuitem]+[role=menuitem]::before{display:none}
+.choice-menu.outputs [data-choice=outputs]{color:var(--ink)}
+.sync-note,.open-calibration,.output-tools,.output-row,.device-caption,.output-actions,.delay-axis,.delay-value{display:flex;align-items:center;gap:10px}
+.sync-note{background:#fff3e9;color:#804c33;border-radius:14px;line-height:1.6;font-size:13px;padding:11px 13px}
+.sync-note span{flex:1}
+.sync-note .text{flex:none;font-size:13px;padding:0 3px;min-height:36px}
+.output-tools{justify-content:space-between;margin:3px 0 16px}
+.output-tools small{display:block;margin-top:3px}
+.output-tools button{padding:0 13px;gap:5px}
+.open-calibration{width:100%;padding:12px 14px;margin-bottom:18px;border:1px solid var(--line);border-radius:15px;font-weight:600}
+.open-calibration svg:first-child{color:var(--accent)}
+.open-calibration svg:last-child{color:var(--muted);margin-left:auto}
+.output-list section+section{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.output-list h3{color:var(--muted);font-size:13px;margin-bottom:6px}
+.output-list h3 span{font-variant-numeric:tabular-nums;margin-left:7px;font-weight:400}
+.output-row{width:100%;gap:12px;padding:10px 8px;min-height:64px;text-align:left}
+.output-row>svg,.output-glyph{color:var(--muted);flex:none}
+.output-glyph{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--paper);color:var(--ink)}
+.output-copy{display:grid;flex:1;min-width:0;gap:2px}
+.output-copy bdi{font-weight:600}
+.output-copy small{line-height:1.45}
+.pin{flex:none;min-width:56px;text-align:center;padding:7px 12px;font-size:13px;color:var(--accent);border-radius:18px;background:var(--peach);font-weight:600}
+.output-help{display:block;border-top:1px solid var(--line);margin-top:17px;padding-top:16px}
+.output-empty{text-align:center;margin:35px auto}
+.device-caption{font-weight:600;overflow-wrap:anywhere}
+.device-caption svg{flex:none}
+.output-actions{flex-wrap:wrap}
+#edit-output .group-buttons{border-top:1px solid var(--line);padding-top:16px}
+.output-field{display:grid;gap:7px;font-size:14px;min-width:0}
+.output-field select{width:100%;text-overflow:ellipsis}
+.bundle-option:not([hidden]){display:flex;align-items:center;gap:8px;font-size:14px}
+.bundle-option input{accent-color:var(--accent);width:17px;height:17px}
+.pair-output,#calibration,#edit-output{display:grid;grid-template-columns:minmax(0,1fr);gap:17px}
+.output-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.delay-card{background:var(--paper);border-radius:18px;padding:16px 19px 7px}
+.delay-axis,.delay-value{justify-content:space-between;font-variant-numeric:tabular-nums}
+.delay-value output{font-size:26px;font-weight:650;letter-spacing:-.035em;color:var(--accent);white-space:nowrap}
+.delay-value button{background:var(--card);border:1px solid var(--line);min-width:62px;padding:0 12px}
+.delay-axis{font-size:13px;color:var(--muted)}
+.delay-axis button{min-height:34px;font-size:13px}
+.delay-tip{overflow-wrap:anywhere}
+.delay-status{text-align:center;margin-top:-7px}
+#delay{margin-top:10px;min-height:38px;background:linear-gradient(var(--muted),var(--muted)) center/1px 14px no-repeat,linear-gradient(to right,var(--unplayed) min(50%,var(--progress)),var(--accent) min(50%,var(--progress)),var(--accent) max(50%,var(--progress)),var(--unplayed) max(50%,var(--progress))) center/100% 4px no-repeat}
+#delay::-webkit-slider-thumb{width:17px;height:17px}
+#delay::-moz-range-thumb{width:17px;height:17px}
+@media(max-width:380px){
+ .output-row{padding-inline:0;gap:8px}
+ .output-tools small{font-size:12px}
+ .output-field select{padding-inline:8px}
+ .delay-value output{font-size:21px}
+ .delay-value button{min-width:50px;padding:0 8px}
+ .sync-note{gap:7px;padding:10px}
+ .delay-card{padding-inline:13px}
+}

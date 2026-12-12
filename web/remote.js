@@ -1,6 +1,6 @@
 import {$,app,brand,esc} from './ui.js'
 import {modePicker,syncMode} from './modes.js'
-import {icon} from './icons.js'
+import {icon,outputIcon} from './icons.js'
 import {clock,time,playbackText,voiceLabel,canSkip} from './format.js'
 
 export const artwork=s=>'<img src="'+esc(s.cover||'/art/3.svg')+'" alt="" width="512" height="512" decoding="async" loading="lazy">'
@@ -66,17 +66,17 @@ export function render(s,room,busy,dragging,online) {
  const p=room.player,song=p.current.song
  const hero=$('#hero')
  const connected=s.music.linked&&!s.music.expired
- const device=icon(room.local?'device':'speaker',17)+'<bdi class="one-line">'+esc(room.name)+'</bdi>'+icon('down',14)
+ const device=icon(outputIcon(room),17)+'<bdi class="one-line">'+esc(room.name)+'</bdi>'+icon('down',14)
  const button=$('.utilities .room')
  setIfChanged(button,device)
  button.dataset.output=room.id
- button.classList.toggle('ready',!room.local&&room.listening==='ready')
+ button.classList.toggle('ready',!!room.output?!room.offline:!room.local&&room.listening==='ready')
  setLabel(button,'切换播放设备 · '+room.name+' · '+voiceLabel(room,s.demo))
  setLabel($('.account'),'家庭设置 · '+s.user.name)
  const knob=btn('volume'),vol=p.volume
  setIfChanged(knob,icon(vol===0?'mute':'volume',20))
  setLabel(knob,'调节音量'+(vol>=0?'，当前 '+vol:''))
- knob.disabled=!!(busy||p.busy)||(!online&&!room.local)
+ knob.disabled=!!(busy||p.busy)||(!online&&!room.local)||!!room.offline
  const dock=$('#dock')
  dock.hidden=!song.id
  if(song.id)setIfChanged($('.mini-now',dock),'<span class="mini">'+artwork(song)+'</span><span class="song-info"><b class="one-line">'+esc(song.title)+'</b><small class="one-line">'+esc(song.artist)+'</small></span>')
@@ -97,16 +97,17 @@ export function render(s,room,busy,dragging,online) {
  $('h1',hero).dataset.long=(song.title||'').length>16?'yes':'no'
  const waiting=busy||p.busy
  const updating=['volume','mode','finish','remove','enqueue'].includes(waiting)
- const state=playbackText(p,updating?'':waiting)
+ const state=room.offline?'设备已离线':playbackText(p,updating?'':waiting)
  hero.classList.toggle('playing',!!p.playing&&!p.buffering&&(online||room.local))
  $('#status').textContent=online?state:'连接中断'
  $('#source').textContent=p.finish?'播完这首就停':p.current.from||room.name
  if(!song.id)$('#empty-hint').textContent=!connected?(s.user.admin?'先连接家庭网易云账号。':'等待管理员连接网易云音乐。'):room.local?'按下播放，在这台设备听每日推荐。':'按下播放，从今天的每日推荐开始。'
  $('#progress').dataset.approx=p.estimated?'yes':'no'
- $('#elapsed').title=p.estimated?'按音箱的取流时间估算，实际进度可能有几秒偏差':''
+ if(room.offline&&!song.id)$('#empty-hint').textContent='请确认电脑已登录，音响已接好。'
+ $('#elapsed').title=p.estimated&&!room.output&&!room.members?'按音箱的取流时间估算，实际进度可能有几秒偏差':''
  if(!dragging)move(clock(p))
- $('#progress').disabled=!song.id||!song.duration||!!waiting||(!online&&!room.local)
- const unavailable=!online||!!waiting
+ $('#progress').disabled=!!room.offline||!song.id||!song.duration||!!waiting||(!online&&!room.local)
+ const unavailable=!online||!!waiting||!!room.offline
  const toggle=p.playing?'暂停':!song.id?(connected?'播放每日推荐':s.user.admin?'连接网易云音乐':'查看家庭音乐服务'):p.ended?'重新播放':'播放'
  for(const controls of [hero,dock]){
   syncMode($('.mode-picker',controls),p.mode,unavailable)
@@ -115,7 +116,7 @@ export function render(s,room,busy,dragging,online) {
   next.disabled=!canSkip(p)||unavailable
   setLabel(next,!canSkip(p)?'队列后面没有歌了':'下一首')
   const play=btn('toggle',controls)
-  play.disabled=!!waiting||(!online&&!(room.local&&p.playing))
+  play.disabled=!!waiting||(!online&&!(room.local&&p.playing))||!!room.offline&&!p.playing
   setLabel(play,toggle)
   setIfChanged(play,waiting&&!updating?spin:icon(p.playing?'pause':'play',30))
   const queue=btn('queue',controls)

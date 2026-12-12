@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 	"zaiting/internal/music"
 	"zaiting/internal/online"
+	"zaiting/internal/output"
 	"zaiting/internal/player"
 	"zaiting/internal/xiaomi"
 )
@@ -52,6 +53,10 @@ func (a *App) Handler(site http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.music.126.net; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
 		w.Header().Set("Cache-Control", "no-store")
+		if strings.HasPrefix(r.URL.Path, output.Path) && a.outputs != nil {
+			a.outputs.ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/stream/") && a.streams != nil {
 			a.streams.ServeHTTP(w, r)
 			return
@@ -125,6 +130,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 	if u.ID == "" {
 		return nil, 401, errors.New("请先登录家庭账号")
 	}
+	if r.URL.Path == "/api/outputs" || r.URL.Path == "/api/outputs/pair" || r.URL.Path == "/api/calibration" {
+		return a.outputAPI(w, r, u)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/local/") {
 		if u.ID == guestID {
 			token = guestBrowser(w, r, cookie.Secure)
@@ -134,6 +142,24 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 	ok := object{"ok": true}
 	params := r.URL.Query()
 	switch route {
+	case "GET /api/group":
+		ids, err := a.available(ctx)
+		if err != nil {
+			return nil, 503, err
+		}
+		return object{"devices": ids}, 200, nil
+	case "POST /api/group":
+		var edit groupEdit
+		if a.cfg.PairOnly {
+			return nil, 403, errors.New("正在连接账号，尚未开放播放")
+		}
+		if err := decode(r, &edit); err != nil {
+			return nil, 400, err
+		}
+		if err := a.changeGroup(ctx, u.ID, edit); err != nil {
+			return nil, 409, err
+		}
+		return a.state(u), 200, nil
 	case "GET /api/lyrics", "GET /api/comments":
 		return a.readingAPI(r)
 	case "GET /api/library":
@@ -200,7 +226,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if p == nil {
 			return nil, 404, errors.New("请选择音箱")
 		}
-		if err := p.Do(ctx, u.ID, cmd.Action); err != nil {
+		if err := a.action(ctx, cmd.Room, u.ID, cmd.Action); err != nil {
 			return nil, 409, err
 		}
 		return a.state(u), 200, nil
@@ -264,6 +290,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		}
 		if state == online.QRDone {
 			a.browsers.RevokeAll()
+			a.endGroup(nil)
 			slog.Info("网易云扫码完成", "session", n.Linked())
 		}
 		return object{"state": state}, 200, nil
@@ -277,6 +304,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 			return nil, 500, err
 		}
 		a.browsers.RevokeAll()
+		a.endGroup(nil)
 		return ok, 200, nil
 	case "POST /api/members":
 		var k keys
@@ -318,6 +346,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if err := a.mi.Unlink(); err != nil {
 			return nil, 500, errors.New("未能移除小米登录信息")
 		}
+		a.endGroup(nil)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		return ok, 0, a.writeSpeakers(nil)

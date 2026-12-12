@@ -1,0 +1,16 @@
+[package]
+name = "zaiting-miplay"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+desktop-lab = []
+
+[dependencies]
+cozyting-core = { git = "https://github.com/JasirVoriya/cozyting.git", rev = "63c757ce3b4846bf340eda4905403630e6ac35f4" }
+base64 = "0.22"
+sha2 = "0.10"
+serde_json = "1"
+tiny_http = "0.12"

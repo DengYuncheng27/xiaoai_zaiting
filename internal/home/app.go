@@ -17,12 +17,14 @@ import (
 	"zaiting/internal/media"
 	"zaiting/internal/music"
 	"zaiting/internal/online"
+	"zaiting/internal/output"
 	"zaiting/internal/player"
 	"zaiting/internal/store"
 	"zaiting/internal/xiaomi"
 )
 
 type Config struct {
+	MiPlay         *media.MiPlay
 	Dir, Origin    string
 	Demo, PairOnly bool
 	Mi             *xiaomi.Client
@@ -35,21 +37,28 @@ type speaker struct {
 	Voice    bool   `json:"voice"`
 }
 type App struct {
-	readings   readingCache
-	browsers   media.Browsers
-	linkMu     sync.Mutex // serializes publishing a local clip with a service switch
-	preparing  chan struct{}
-	cfg        Config
-	members    accounts
-	lib        music.Library
-	mi         *xiaomi.Manager
-	mu         sync.RWMutex
-	speakers   []speaker
-	players    map[string]*player.Room
-	makeDevice func(speaker) player.Device
-	streams    http.Handler
-	voice      map[string]string
-	host       string
+	// Group changes must exclude individual commands and automatic advances.
+	// Never hold mu over network I/O.
+	routing     sync.RWMutex
+	group       *playGroup
+	calibration *calibration
+	readings    readingCache
+	browsers    media.Browsers
+	linkMu      sync.Mutex // serializes publishing a local clip with a service switch
+	preparing   chan struct{}
+	cfg         Config
+	members     accounts
+	lib         music.Library
+	mi          *xiaomi.Manager
+	mu          sync.RWMutex
+	speakers    []speaker
+	desktops    []speaker
+	outputs     *output.Hub
+	players     map[string]*player.Room
+	makeDevice  func(speaker) player.Device
+	streams     http.Handler
+	voice       map[string]string
+	host        string
 }
 
 func New(c Config) (*App, error) {
@@ -109,6 +118,9 @@ func New(c Config) (*App, error) {
 	if err := store.Load(filepath.Join(c.Dir, "speakers.json"), &a.speakers); err != nil {
 		return nil, err
 	}
+	if !c.PairOnly && c.MiPlay != nil {
+		a.outputs = c.MiPlay.Outputs
+	}
 	return a, nil
 }
 
@@ -119,6 +131,15 @@ func (a *App) Attach(factory func(id, hardware string) player.Device, streams ht
 	}
 	a.makeDevice = func(d speaker) player.Device { return factory(d.Device, d.Hardware) }
 	a.streams = streams
+	for _, d := range a.outputs.List() {
+		p, err := a.openOutput(d.ID)
+		if err != nil {
+			return err
+		}
+		a.outputs.RestoreLevel(d.ID, p.Status().Volume)
+		a.players[d.ID] = p
+		a.desktops = append(a.desktops, desktop(d))
+	}
 	for _, d := range a.speakers {
 		if err := a.openRoom(d); err != nil {
 			return err
@@ -186,6 +207,12 @@ func (a *App) writeSpeakers(ds []speaker) error {
 func (a *App) room(id string) *player.Room {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	if a.group != nil && a.group.id == id {
+		return a.group.room
+	}
+	if a.outputs.Visible(id) {
+		return a.players[id]
+	}
 	for _, d := range a.speakers {
 		if d.ID == id {
 			return a.players[id]
@@ -202,12 +229,19 @@ func (a *App) Save() {
 }
 
 type view struct {
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`
-	Hardware  string        `json:"hardware"`
-	Voice     bool          `json:"voice"`
-	Listening string        `json:"listening,omitempty"`
-	Player    player.Status `json:"player"`
+	FixedVolume bool          `json:"fixedVolume,omitempty"`
+	Bus         string        `json:"bus,omitempty"`
+	Mirror      string        `json:"mirror,omitempty"`
+	Offset      int           `json:"offset,omitempty"`
+	Computer    string        `json:"computer,omitempty"`
+	Output      string        `json:"output,omitempty"`
+	Offline     bool          `json:"offline,omitempty"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Hardware    string        `json:"hardware"`
+	Voice       bool          `json:"voice"`
+	Listening   string        `json:"listening,omitempty"`
+	Player      player.Status `json:"player"`
 }
 type object = map[string]any
 
@@ -254,6 +288,41 @@ func (a *App) state(u profile) object {
 		}
 		out = append(out, v)
 	}
+	groupable := 0
+	if a.cfg.Demo || a.cfg.MiPlay.HasSender() {
+		groupable = len(out)
+	}
+	if a.outputs != nil {
+		res["outputManagement"] = true
+		n := 0
+		for _, d := range a.outputs.Inventory() {
+			if !d.Added {
+				n++
+			}
+		}
+		res["discovered"] = n
+	}
+	for _, d := range a.outputs.List() {
+		v := view{ID: d.ID, Name: d.Name, Hardware: desktop(d).Hardware, Output: d.Kind, Offline: !d.Online,
+			Bus: d.Bus, Mirror: d.Mirror, Offset: d.Offset, Computer: d.Computer, FixedVolume: d.FixedVolume}
+		if !d.Standalone() {
+			groupable++
+		}
+		if p := a.players[d.ID]; p != nil {
+			v.Player = p.Status()
+			v.Player.Volume = d.Level
+			if u.ID == guestID {
+				v.Player.Current.Owner = ""
+			}
+		}
+		out = append(out, v)
+	}
 	res["rooms"] = out
+	if a.canGroup() && (groupable > 1 || a.group != nil) {
+		res["multiroom"] = true
+	}
+	if a.group != nil {
+		res["group"] = a.group.view(u)
+	}
 	return res
 }

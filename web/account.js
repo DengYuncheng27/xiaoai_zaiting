@@ -25,7 +25,7 @@ export function accessSettings(s){
   if(!s.user.admin||s.pairOnly)return ''
   return '<label class="voice-switch guest-access"><span>免登录使用</span>'+
     '<input type="checkbox" role="switch" id="guest-access" aria-describedby="guest-scope" '+(s.guestAccess?'checked':'')+'>'+
-    '<small id="guest-scope">局域网内的设备都能听歌和控制音箱</small></label>'
+    '<small id="guest-scope">局域网设备可听歌、控制音箱和管理已发现的输出</small></label>'
 }
 export function bindAccess(refresh){
   const input=$('#guest-access',sheet)
@@ -53,7 +53,7 @@ export function links(s){
   if(!s.user.admin)return row('cloud','网易云音乐',linked?'全家共用 · 由管理员管理':s.music.expired?'请管理员重新连接':'等待管理员连接')
   const name=(s.music.name||'已连接')+(s.music.vip?' · VIP':'')
   let html=row('cloud','网易云音乐',linked?name+' · 全家共用':s.music.expired?'请重新扫码':'连接后全家共享推荐、红心和歌单','music',linked?'换账号':'扫码登录')
-  html+=row('mi','小米账号',s.mi?'已连接 · '+s.rooms.length+' 台音箱':'用米家 App 扫码发现音箱','mi',s.mi?'重新连接':'扫码登录')
+  html+=row('mi','小米账号',s.mi?'已连接 · '+s.rooms.filter(d=>!d.output).length+' 台音箱':'用米家 App 扫码发现音箱','mi',s.mi?'重新连接':'扫码登录')
   if(s.mi&&s.pairOnly) html+='<div class="devices"><div>'+s.rooms.map(d=>'<span>'+esc(d.name)+'</span>').join('')+'</div><button class="text" data-link="sync">同步音箱</button></div>'
   return html
 }

@@ -7,7 +7,7 @@ import {BrowserTrace} from './trace.js'
 // is assigned to audio.src. It is never written into the saved queue.
 export class LocalPlayer{
  id='local'
- name='本机'
+ name='此浏览器'
  local=true
  hardware='浏览器'
  trace=new BrowserTrace()

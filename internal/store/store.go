@@ -26,6 +26,16 @@ func Load(file string, v any) error {
 	return nil
 }
 func Save(file string, v any) error {
+	return save(file, v, os.Rename)
+}
+
+// SaveNew atomically publishes a new document, never replacing a file owned
+// by an earlier installation. Both paths are on the same private volume.
+func SaveNew(file string, v any) error {
+	return save(file, v, os.Link)
+}
+
+func save(file string, v any, publish func(string, string) error) error {
 	if file == "" {
 		return nil
 	}
@@ -48,5 +58,5 @@ func Save(file string, v any) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), file)
+	return publish(f.Name(), file)
 }

@@ -7,10 +7,19 @@ export function clock(p,elapsed=0){
  const d=p.current.song.duration
  return d?Math.min(t,d):t
 }
+export const standalone=d=>['airplay','dlna'].includes(d?.output||d?.kind)
+export function outputLabel(d){
+ const kind=d.output||d.kind
+ const host=(!standalone(d)&&d.computer)||({mac:'Mac',windows:'Windows',airplay:'AirPlay',dlna:'DLNA'})[kind]
+ const label={usb:'USB 音响',builtin:'内置扬声器',hdmi:'HDMI',headphones:'耳机',bluetooth:'蓝牙',audio:'音频输出',airplay:'单独播放',dlna:'单独播放'}
+ return host+' · '+(d.offline||d.online===false?'已离线':label[d.bus||kind]||(kind==='mac'?'内置扬声器':'有线音响'))
+}
 export function voiceLabel(room,demo){
+ if(room?.members)return room.members.length+' 台音箱 · '+(demo?'静音体验':room.members.some(id=>id.startsWith('out-'))?'同步播放':'妙播')
  if(demo)return '静音体验'
  if(!room)return '连接音箱'
- if(room.local)return '文字点歌'
+ if(room.local)return '跟随浏览器音频输出'
+ if(room.output)return outputLabel(room)
  if(!room.voice)return '小爱未接入'
  return {offline:'小爱连接中断',ready:'小爱已接入',account:'需连接网易云'}[room.listening]||'正在连接小爱'
 }

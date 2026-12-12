@@ -1,4 +1,19 @@
+export function outputIcon(room){
+ const bus=room.bus||room.kind||room.output
+ if(['airplay','dlna','bluetooth','headphones','hdmi'].includes(bus))return bus
+ if(bus==='usb')return 'soundbar'
+ if(room.kind)return room.kind==='mac'?'miniMac':'soundbar'
+ return room.local?'device':room.members?'whole':room.output==='windows'?'soundbar':room.output==='mac'?'miniMac':'speaker'
+}
 const paths={
+  airplay:'<path d="M7 17a8 8 0 1 1 10 0M9 14a4 4 0 1 1 6 0"/><path d="m12 15 5 6H7z"/>',
+  dlna:'<path d="M4 11a10 10 0 0 1 10 10M4 16a5 5 0 0 1 5 5M4 21h.1M3 7V4h18v15h-3"/>',
+  bluetooth:'<path d="m6 7 12 10-6 5V2l6 5L6 17"/>',
+  headphones:'<path d="M3 16v-4a9 9 0 0 1 18 0v4"/><rect x="3" y="12" width="5" height="8" rx="2"/><rect x="16" y="12" width="5" height="8" rx="2"/>',
+  hdmi:'<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8m-4-3v3"/>',
+  soundbar:'<rect x="2" y="7" width="20" height="10" rx="3"/><circle cx="7" cy="12" r="2"/><circle cx="17" cy="12" r="2"/><path d="M11.6 12h.8"/>',
+  miniMac:'<rect x="3" y="5" width="18" height="14" rx="4"/><path d="M7 14h2m2 0h2m4 0h.2M6 19h12"/>',
+  whole:'<rect x="2" y="4" width="8" height="16" rx="3"/><rect x="14" y="4" width="8" height="16" rx="3"/><circle cx="6" cy="14" r="1.7"/><circle cx="18" cy="14" r="1.7"/><path d="M5.6 8h.8m11.2 0h.8"/>',
   disc:'<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="3"/><path d="M5.9 12A6.1 6.1 0 0 1 12 5.9M18.1 12a6.1 6.1 0 0 1-6.1 6.1"/>',
   calendar:'<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4m8-4v4M3 9h18M8 15l3 2 5-5"/>',
   lyrics:'<path d="M3 5h18M3 10h11M3 15h6M3 20h5M16 18V9l5-1"/><ellipse cx="13.5" cy="18.5" rx="2.5" ry="2"/>',

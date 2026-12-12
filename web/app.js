@@ -4,7 +4,9 @@ import {cycleMode,pickMode,setMode} from './modes.js'
 import {api,$,app,esc,sheet,dismiss,toast} from './ui.js'
 import {login,pairing} from './account.js'
 import {shell,render,move} from './remote.js'
-import {clock,canSkip,voiceLabel} from './format.js'
+import {clock,canSkip,voiceLabel,standalone} from './format.js'
+import {outputPanel,calibrate} from './outputs.js'
+import {outputIcon} from './icons.js'
 import {createLibrary} from './browse.js'
 import {searchMusic,queue,syncLibrary} from './library.js'
 import {voice,volume,settings} from './settings.js'
@@ -12,9 +14,10 @@ import {voice,volume,settings} from './settings.js'
 import {showReader,syncReader,readTime,closeReader} from './reading.js'
 import {LocalPlayer} from './local.js'
 import {diagnostics} from './diagnostics.js'
+import {groupPanel,groupVolume,syncGroupVolume} from './group.js'
 
 let local
-const outputs=()=>[...state.rooms,local]
+const outputs=()=>state.group?[state.group,...state.rooms.filter(d=>!state.group.members.includes(d.id)),local]:[...state.rooms,local]
 let state,room,selected='',waiting='',connected=true,stamp=0,flight=0
 let scrubbing,library
 const key=()=> 'zaiting:room:'+state.user.id
@@ -38,6 +41,7 @@ function paint(){
  render({...state,rooms:outputs()},room,waiting,dragging,connected)
  syncReader(room,waiting,connected,dragging)
  syncLibrary(room,waiting,connected)
+ syncGroupVolume()
  library.sync(room,state)
 }
 async function refresh(){
@@ -51,7 +55,11 @@ async function refresh(){
 }
 async function send(a){
  if(waiting)return false
- if(!room){settings(state,refresh,()=>handle('diagnostics'));return false}
+ if(!room){openSettings();return false}
+ if(room.offline&&['start','resume','previous','next','volume'].includes(a.kind)){
+  toast(room.name+(standalone(room)?' 已离线，请确认音箱与接收端在同一局域网':' 已离线，请确认电脑已登录、音响已接好'))
+  await refresh();return false
+ }
  if(!connected&&!(room.local&&['pause','stop','volume','seek'].includes(a.kind))){toast('正在重新连接家庭网络');await refresh();return false}
  waiting=a.kind;flight++;paint()
  const dest=room.id, output=room
@@ -67,39 +75,71 @@ async function send(a){
   waiting='';paint()
  }
 }
+const outputActions={
+ state:()=>state,
+ async edit(body){
+  const next=await api('outputs',body)
+  flight++
+  accept(next)
+ },
+ calibrate:id=>calibrate(outputActions,id)
+}
+const manageOutputs=()=>outputPanel(outputActions)
+const openSettings=()=>settings(state,refresh,()=>handle('diagnostics'),manageOutputs)
 function devices(button){
  const options=outputs().map(d=>({
-  key:d.id,label:d.name,glyph:d.player.playing?'equalizer':d.local?'device':'speaker',
-  hint:(d.player.playing?'正在播放 · '+d.player.current.song.title:voiceLabel(d,state.demo))
+  key:d.id,label:d.name,beta:!!d.members||standalone(d),glyph:d.player.playing&&!d.offline?'equalizer':outputIcon(d),
+  hint:(d.player.playing&&!d.offline?'正在播放 · '+d.player.current.song.title:voiceLabel(d,state.demo))
  }))
+ if(state.multiroom||state.group)options.push({key:'group',label:state.group?'管理全屋播放':'全屋播放',glyph:'whole',hint:'跨设备播放可能有延迟',action:true,beta:true})
+ if(state.outputManagement)options.push({key:'outputs',label:'添加播放设备',glyph:'add',hint:state.discovered?'发现 '+state.discovered+' 台 · 管理与校准':'自动发现、手动添加与校准',action:true})
  choose(button,options,selected,id=>{
   if(waiting){toast('请等当前操作完成');return}
+  if(id==='group'){groupPanel(state,room,changeGroup,outputActions.calibrate);return}
+  if(id==='outputs'){manageOutputs();return}
   if(!outputs().some(d=>d.id===id)){toast('设备列表已变化，请重新选择');return}
   selected=id
   try{sessionStorage.setItem(key(),selected)}catch{}
-  if(!room.local&&selected==='local')toast('已选本机，音乐会在这个网页播放')
+  if(!room.local&&selected==='local')toast('音乐会在此浏览器播放')
   accept(state);refresh()
  },{title:'选择播放设备'})
+}
+async function changeGroup(edit){
+ if(waiting)throw new Error('请等当前操作完成')
+ waiting='group';flight++;paint()
+ try{
+  const next=await api('group',edit)
+  selected=next.group?.id||state.group?.members[0]||''
+  try{sessionStorage.setItem(key(),selected)}catch{}
+  dismiss();accept(next)
+  const only=next.group?.members.length===1&&next.rooms.find(d=>d.id===next.group.members[0])
+  toast(only?'全屋播放 · '+only.name:next.group?'全屋播放 · '+next.group.members.length+' 台音箱':'已结束全屋播放')
+ }finally{waiting='';paint()}
 }
 async function handle(kind,button){
  if(kind==='devices'){devices(button);return}
  if(kind==='player'){library.close();return}
  if(kind==='library'){library.open();return}
  if(kind==='diagnostics'){diagnostics(outputs(),room,state.demo);return}
- if(kind==='settings'||!room){settings(state,refresh,()=>handle('diagnostics'));return}
+ if(kind==='settings'||!room){openSettings();return}
  const p=room.player
  const linked=state.music.linked&&!state.music.expired
  if(kind==='lyrics'||kind==='comments'){showReader(kind,room,send,state.demo);paint();return}
  if(kind==='voice'){voice(state,room,send,refresh);return}
- if(kind==='volume'){volume(room,send);return}
+ if(kind==='volume'){
+  if(room.fixedVolume){toast('请使用这台 DLNA 设备的音量键');return}
+  if(room.members)groupVolume(state,room,send,()=>room)
+  else volume(room,send)
+  return
+ }
  if(kind==='queue'){queue(room,send);return}
  if(kind==='search'){
-  if(!linked){settings(state,refresh,()=>handle('diagnostics'));return}
+  if(!linked){openSettings();return}
   searchMusic(room,send,state.demo,()=>handle('voice'),()=>{closeReader();library.close()})
   return
  }
  if(kind==='toggle'&&!p.current.song.id){
-  if(!linked){settings(state,refresh,()=>handle('diagnostics'));return}
+  if(!linked){openSettings();return}
   await send({kind:'start',source:'daily'})
   return
  }

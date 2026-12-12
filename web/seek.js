@@ -3,7 +3,7 @@ import {time} from './format.js'
 // A touch on WebKit can emit input and pointerup without change. Use the
 // final value once per gesture, whether change arrives early, late or never.
 // Keyboard and assistive controls can still use native change directly.
-export function rangeEvents(root,selector,{begin,preview,commit,cancel}){
+export function rangeEvents(root,selector,{begin,preview,commit,cancel,signal}){
  const valid=el=>el.matches?.(selector)&&!el.disabled
  let pointer
  const settled=new WeakSet()
@@ -25,7 +25,7 @@ export function rangeEvents(root,selector,{begin,preview,commit,cancel}){
   commit(e.target)
  })
  const end=(p,abort)=>{
-  if(p!==pointer)return
+  if(p!==pointer||signal?.aborted)return
   pointer=null
   const input=p.input
   settled.add(input)
@@ -35,11 +35,11 @@ export function rangeEvents(root,selector,{begin,preview,commit,cancel}){
  window.addEventListener('pointerup',e=>{
   const p=pointer
   if(p&&p.id===e.pointerId)setTimeout(()=>end(p,false),0)
- })
+ },{signal})
  window.addEventListener('pointercancel',e=>{
   if(pointer?.id===e.pointerId)end(pointer,true)
- })
- window.addEventListener('blur',()=>{if(pointer)end(pointer,true)})
+ },{signal})
+ window.addEventListener('blur',()=>{if(pointer)end(pointer,true)},{signal})
 }
 
 // A request belongs to the track and output at the start of the gesture.

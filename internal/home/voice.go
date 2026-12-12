@@ -127,27 +127,16 @@ func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
 			continue
 		}
 		for _, turn := range batch {
-			// Recheck between bookings in case the speaker was disabled.
-			a.mu.RLock()
-			enabled := slices.Contains(a.speakers, d)
-			a.mu.RUnlock()
-			if !enabled || ctx.Err() != nil {
+			if ctx.Err() != nil {
 				return
 			}
-			if time.Now().UnixMilli()-turn.stamp > 12500 {
-				continue
-			}
-			if turn.action.Kind == "resume" && p.Status().Playing {
-				// The app may still be waiting to notice a physical pause.
-				p.Tick(ctx)
-			}
-			if e := p.Voice(ctx, owner, turn.action, time.Now().UnixMilli()-turn.stamp); errors.Is(e, player.ErrBusy) {
+			if e := a.voiceAction(ctx, d, p, owner, turn); errors.Is(e, player.ErrBusy) {
 				select {
 				case <-ctx.Done():
 					return
 				case <-time.After(400 * time.Millisecond):
 				}
-				_ = p.Voice(ctx, owner, turn.action, time.Now().UnixMilli()-turn.stamp)
+				_ = a.voiceAction(ctx, d, p, owner, turn)
 			}
 		}
 	}
@@ -165,6 +154,9 @@ func (a *App) Run(ctx context.Context) {
 	}
 	workers := map[string]worker{}
 	var wg sync.WaitGroup
+	if a.canGroup() || a.outputs != nil {
+		wg.Go(func() { a.runGroup(ctx) })
+	}
 	if a.mi != nil {
 		wg.Go(func() { a.mi.Run(ctx) })
 	}
@@ -172,7 +164,7 @@ func (a *App) Run(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		a.mu.RLock()
-		rooms := slices.Clone(a.speakers)
+		rooms := slices.Concat(a.speakers, a.desktops)
 		a.mu.RUnlock()
 		for id, w := range workers {
 			if !slices.Contains(rooms, w.d) {
@@ -198,7 +190,10 @@ func (a *App) Run(ctx context.Context) {
 					case <-child.Done():
 						return
 					case <-t.C:
-						p.Tick(child)
+						if a.routing.TryRLock() {
+							p.Tick(child)
+							a.routing.RUnlock()
+						}
 					}
 				}
 			})

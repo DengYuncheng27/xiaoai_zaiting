@@ -1,0 +1,245 @@
+"""Optional LAN audio bridge. Private targets never leave the paired computer."""
+
+import asyncio
+import base64
+import hashlib
+import io
+import ipaddress
+import json
+import logging
+import os
+import sys
+import threading
+import time
+
+import ifaddr
+import miniaudio
+import pyatv
+from pyatv.conf import AppleTV, ManualService
+from pyatv.const import DeviceState, Protocol
+from zeroconf import IPVersion, ServiceBrowser, ServiceStateChange, Zeroconf
+
+import dlna
+
+RAOP = "_raop._tcp.local."
+MIPLAY = "_mi-connect._udp.local."
+
+
+def emit(payload):
+    print(json.dumps(payload, separators=(",", ":"), sort_keys=True), flush=True)
+
+
+def digest(data):
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def mirror(data):
+    # Use the same opaque room key as the MiPlay sender. Never transmit TXT records.
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (ValueError, TypeError):
+        return ""
+    for i, ch in enumerate(raw):
+        if ch != ord("{"):
+            continue
+        try:
+            item, _ = json.JSONDecoder().raw_decode(raw[i:].decode("utf8", errors="ignore"))
+            uid = item["mico"]["device_id"]
+            if isinstance(uid, str) and uid:
+                return digest(uid)[:16]
+        except (ValueError, TypeError, KeyError):
+            continue
+    return ""
+
+
+def destination(kind, uid, name, target, twins):
+    label = "".join(c if c.isprintable() else " " for c in name)
+    return {"key": digest(kind + "/" + uid)[:32], "name": " ".join(label.split())[:64],
+            "bus": kind, "mirror": twins.get(target["ip"], ""),
+            "fixedVolume": kind == "dlna" and "RenderingControl" not in target,
+            "target": json.dumps(target, separators=(",", ":"), sort_keys=True)}
+
+
+def airplay(info, ip, twins):
+    full = info.name[:-(len(RAOP)+1)]
+    uid, _, name = full.partition("@")
+    props = {k.decode("ascii", "ignore").lower(): (v or b"").decode("utf8", "ignore")
+             for k, v in info.properties.items() if k}
+    if props.get("pw", "").lower() in ("1", "true"):
+        return None
+    if not name:
+        name = uid
+        uid = props.get("deviceid") or props.get("pk") or uid
+    if not uid or not name or not info.port:
+        return None
+    target = {"ip": ip, "port": info.port, "id": uid, "props": {
+        key: props[key] for key in ("am", "cn", "et", "ft", "md", "tp", "vn", "vs", "vv", "pk") if key in props}}
+    return destination("airplay", uid, name, target, twins)
+
+
+class Discovery:
+    def __init__(self, zc):
+        self.zc = zc
+        self.lock = threading.Lock()
+        self.services = {}
+        self.changed = threading.Event()
+        self.dlna = {}
+        self.loopback = set()
+
+    def changed_service(self, zeroconf, service_type, name, state_change):
+        with self.lock:
+            if state_change == ServiceStateChange.Removed:
+                self.services.pop(name, None)
+            elif len(self.services) < 128:
+                self.services[name] = service_type
+        self.changed.set()
+
+    def addresses(self):
+        self.loopback = {ip.ip for a in ifaddr.get_adapters() for ip in a.ips if ip.is_IPv4}
+
+    def snapshot(self):
+        twins, data = {}, {}
+        with self.lock:
+            names = list(self.services.items())
+        for name, kind in names:
+            info = self.zc.get_service_info(kind, name, timeout=550)
+            if not info:
+                continue
+            for ip in info.parsed_addresses(IPVersion.V4Only):
+                if ip in self.loopback or not dlna.private(ip):
+                    continue
+                if kind == MIPLAY:
+                    key = mirror(info.properties.get(b"appsData"))
+                    if key:
+                        twins[ip] = key
+                elif kind == RAOP:
+                    data[ip] = info
+        items = [airplay(v, k, twins) for k, v in data.items()]
+        for uid, (name, target, _) in self.dlna.items():
+            items.append(destination("dlna", uid, name, target, twins))
+        return sorted((item for item in items if item and item["name"]), key=lambda d: d["key"])
+
+    def refresh(self):
+        self.addresses()
+        now = time.monotonic()
+        try:
+            nearby = dlna.discover(self.loopback)
+        except OSError:
+            nearby = []
+        for uid, name, target in nearby:
+            self.dlna[uid] = (name, target, now)
+        self.dlna = {u: row for u, row in self.dlna.items() if now - row[2] < 65}
+
+    def run(self):
+        browser = ServiceBrowser(self.zc, [RAOP, MIPLAY], handlers=[self.changed_service])
+        try:
+            due = 0
+            while True:
+                if time.monotonic() >= due:
+                    self.refresh()
+                    due = time.monotonic() + 25
+                self.changed.clear()
+                emit(self.snapshot())
+                if self.changed.wait(timeout=max(0.1, due - time.monotonic())):
+                    time.sleep(0.5)
+        finally:
+            browser.cancel()
+
+
+def watch():
+    with Zeroconf(ip_version=IPVersion.V4Only) as zc:
+        Discovery(zc).run()
+
+
+class AirPlay:
+    def __init__(self, target):
+        self.target = target
+        self.client = None
+        self.task = None
+
+    async def start(self, data, volume):
+        t = self.target
+        config = AppleTV(ipaddress.IPv4Address(t["ip"]), "在听")
+        config.add_service(ManualService(t["id"], Protocol.RAOP, t["port"], t["props"]))
+        self.client = await pyatv.connect(config, asyncio.get_running_loop(), protocol=Protocol.RAOP)
+        await self.client.audio.set_volume(volume)
+        self.task = asyncio.create_task(self.client.stream.stream_file(io.BytesIO(data)))
+        while not self.task.done():
+            if (await self.client.metadata.playing()).device_state == DeviceState.Playing:
+                return
+            await asyncio.sleep(0.05)
+        await self.task
+        raise OSError("AirPlay did not start")
+
+    async def check(self, volume):
+        if self.task.done():
+            await self.task
+        elif volume is not None:
+            await self.client.audio.set_volume(volume)
+
+    async def close(self):
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        if self.client:
+            await asyncio.gather(*self.client.close(), return_exceptions=True)
+
+
+def feed(loop, queue):
+    # The parent closes the pipe on stop, cancellation, or loss of its lease.
+    while True:
+        line = sys.stdin.buffer.readline(128)
+        loop.call_soon_threadsafe(queue.put_nowait, line)
+        if not line:
+            break
+
+
+async def play():
+    header = json.loads(sys.stdin.buffer.readline(16384))
+    device = header["device"]
+    target = json.loads(device["target"])
+    size, volume = header["length"], header["volume"]
+    if not (dlna.private(target["ip"]) and 0 < size <= 32 << 20 and 0 <= volume <= 100):
+        raise ValueError("invalid destination or audio")
+    audio = sys.stdin.buffer.read(size)
+    frames = round(miniaudio.mp3_get_info(audio).duration * 48000)
+    if len(audio) != size or not 1024 < frames <= 1800 * 48000:
+        raise ValueError("invalid clip")
+    air = device["bus"] == "airplay"
+    player = AirPlay(target) if air else dlna.Renderer(target)
+    try:
+        if air:
+            await asyncio.wait_for(player.start(audio, volume), 10)
+        else:
+            await asyncio.to_thread(player.start, audio, volume)
+        emit({"ready": True, "frames": frames})
+        queue = asyncio.Queue()
+        threading.Thread(target=feed, args=(asyncio.get_running_loop(), queue), daemon=True).start()
+        while line := await asyncio.wait_for(queue.get(), timeout=6):
+            level = json.loads(line).get("volume")
+            if level is not None and not 0 <= level <= 100:
+                raise ValueError("invalid gain")
+            if air:
+                await player.check(level)
+            elif level is not None:
+                await asyncio.to_thread(player.volume, level)
+            emit({"armed": True})
+    finally:
+        if air:
+            await player.close()
+        else:
+            await asyncio.to_thread(player.close)
+
+
+if __name__ == "__main__":
+    logging.disable(logging.CRITICAL)
+    try:
+        if sys.argv[1:] == ["watch"]:
+            watch()
+        elif sys.argv[1:] == ["play"]:
+            asyncio.run(play())
+        else:
+            sys.exit(2)
+    except Exception:
+        # Never log user-controlled service names, URLs, addresses or identifiers.
+        os._exit(1)

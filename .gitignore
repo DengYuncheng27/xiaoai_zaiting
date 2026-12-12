@@ -23,3 +23,10 @@ cloud-*.json
 members.json
 speakers.json
 xiaomi.json
+miplay.json
+outputs.json
+receiver.json
+receiver.json.anchor
+zaiting-output-*.zip
+output-settings.json
+__pycache__/

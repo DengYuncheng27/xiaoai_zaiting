@@ -1,5 +1,5 @@
 import {$,esc,api,panel,sheet,toast,dismiss,backPanel} from './ui.js'
-import {icon} from './icons.js'
+import {icon,outputIcon} from './icons.js'
 import {links,bindLinks,loginFields,accessSettings,bindAccess} from './account.js'
 import {voiceLabel} from './format.js'
 
@@ -67,7 +67,7 @@ function bindVoice(refresh,onSaved){
   try{await save()}catch(err){input.checked=!enabled;toast(err.message)}
  }
 }
-export function settings(s,refresh,diagnose){
+export function settings(s,refresh,diagnose,manageOutputs){
  const tools='<button class="setting-row" data-do="diagnostics">'+icon('pulse')+'播放诊断'+icon('right',16)+'</button>'
  const wire=()=>{$('[data-do=diagnostics]',sheet).onclick=diagnose}
  const done=async()=>{await refresh();dismiss()}
@@ -79,15 +79,22 @@ export function settings(s,refresh,diagnose){
  const admin=s.user.admin
  const identity=s.guest?'':'<div class="member-head"><span class="avatar">'+icon('person',20)+'</span><div><bdi>'+esc(s.user.name)+'</bdi><small>'+(admin?'管理员':'家庭成员')+'</small></div><button class="text" data-link="out">退出登录</button></div>'
  let html=identity+links(s)
- if(admin&&(s.mi||s.rooms.length)){
-  html+='<div class="subhead">小爱点歌'+(s.mi?'<button class="text" data-link="sync">同步音箱</button>':'')+'</div>'+s.rooms.map(d=>voiceSwitch(d)).join('')
+ const speakers=s.rooms.filter(d=>!d.output),computers=s.rooms.filter(d=>d.output&&['windows','mac'].includes(d.output))
+ if(admin&&(s.mi||speakers.length)){
+  html+='<div class="subhead">小爱点歌'+(s.mi?'<button class="text" data-link="sync">同步音箱</button>':'')+'</div>'+speakers.map(d=>voiceSwitch(d)).join('')
  }
+ if(computers.length){
+  html+='<div class="subhead">电脑扬声器</div>'+computers.map(d=>'<div class="setting-row">'+icon(outputIcon(d))+esc(d.name)+' · '+(d.offline?'已离线':'在线')+'</div>').join('')+
+   '<p>电脑登录后会自动连接。这里调节的是「在听」的播放音量，电脑的系统音量保持不变。</p>'
+ }
+ if(s.outputManagement&&manageOutputs)html+='<button class="setting-row" data-manage>'+icon('add')+'添加与管理播放设备'+icon('right',16)+'</button>'
  html+=accessSettings(s)
  if(admin)html+='<details id="household-members" '+(s.guestAccess?'':'open')+'><summary>家庭成员</summary>'+
   s.members.map((m,i)=>'<div class="setting-row">'+icon('person')+esc(m.name)+'<button class="text" data-person="'+i+'">重设密码</button></div>').join('')+
   '<button class="text" id="invite">添加成员</button></details>'
  if(admin&&(s.music.linked||s.mi))html+='<details><summary>管理连接</summary>'+(s.music.linked?'<button class="text" data-unlink="music">断开家庭网易云账号</button>':'')+(s.mi?'<button class="text" data-unlink="mi">断开家庭小米账号</button>':'')+'</details>'
  panel('家庭设置',html+tools)
+ if($('[data-manage]',sheet))$('[data-manage]',sheet).onclick=manageOutputs
  wire()
  bindLinks(sheet,done)
  bindAccess(refresh)
@@ -102,11 +109,11 @@ export function settings(s,refresh,diagnose){
 
 export function voice(s,room,send,refresh){
  const hints=['随便放点音乐','播放我喜欢的音乐','播放邓紫棋的泡沫','下一首播放成都','只播放晴天','播放周杰伦的歌','换一首','继续播放','单曲循环','列表循环','随机播放','顺序播放']
- panel('一句话点歌','<div class="voice-header">'+icon('equalizer')+'<b>'+esc(room.name)+'</b><small>'+voiceLabel(room,s.demo)+'</small></div>'+
- '<p>'+(room.local?'文字点歌只在当前网页播放，关闭标签页会停止本机播放。':s.demo?'输入一句话，试试小爱会怎么排歌，全程静音。':room.voice?'说给小爱听，或在这里输入一句话。发送后会控制这台音箱。':'可以在这里输入一句话控制音箱。启用小爱点歌后，也可以直接对音箱说。')+'</p>'+
+ panel('一句话点歌','<div class="voice-header">'+icon('equalizer')+'<b>'+esc(room.name)+'</b><small>'+esc(voiceLabel(room,s.demo))+'</small></div>'+
+ '<p>'+(room.local?'文字点歌只在当前网页播放，关闭标签页会停止本机播放。':s.demo?'输入一句话，试试小爱会怎么排歌，全程静音。':room.members?'发送后会控制整个组合。也可以对组合中已开启点歌的小爱说话。':room.output?'在这里输入一句话，控制选中的播放设备。':room.voice?'说给小爱听，或在这里输入一句话。发送后会控制这台音箱。':'可以在这里输入一句话控制音箱。启用小爱点歌后，也可以直接对音箱说。')+'</p>'+
  '<form id="request" class="lookup"><input name="phrase" aria-label="点歌指令" placeholder="播放周杰伦的晴天" maxlength="100" required autocomplete="off"><button class="primary">发送</button></form>'+
  '<div class="examples">'+hints.map(h=>'<button class="soft">'+h+'</button>').join('')+'</div>'+
- (!room.local&&!s.demo&&s.user.admin?voiceSwitch(room,true):''))
+ (!room.local&&!room.members&&!s.demo&&s.user.admin?voiceSwitch(room,true):''))
  const form=$('#request')
  const input=form.elements.phrase
  for(const b of sheet.querySelectorAll('.examples button'))b.onclick=()=>{input.value=b.textContent;input.focus()}

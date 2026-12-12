@@ -1,6 +1,6 @@
 import {choose} from './choices.js'
 import {$,esc,api,panel,sheet} from './ui.js'
-import {icon} from './icons.js'
+import {icon,outputIcon} from './icons.js'
 import {voiceLabel} from './format.js'
 import {phases,frame,prettyMS,elapsed} from './flow.js'
 
@@ -9,7 +9,7 @@ const atTime=ts=>new Date(ts).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-d
 const runName=r=>atTime(r.when)+'　'+r.action+(r.title?' · '+r.title:'')+'　'+states[r.state]
 function nodes(room,run,groups,demo){
  const names=[run.origin,demo?'示例曲库':'网易云',room.local?'读取音频':'推送',room.name]
- const icons=[run.origin==='自动续播'?'clock':run.origin==='网页'?'device':'speech','note','pulse',room.local?'device':'speaker']
+ const icons=[run.origin==='自动续播'?'clock':run.origin==='网页'?'device':'speech','note','pulse',outputIcon(room)]
  return phases.map((phase,i)=>{
   const g=groups[phase]
   const state=g?.state||'off'
@@ -35,7 +35,7 @@ function rows(f,run){
 export function diagnostics(rooms,selected,demo=false){
  let room=selected
  let timer,raf,request,stopped=false,history=[],run,live=true,cursor=null
- const tabs=rooms.map((d,i)=>'<button data-target="'+i+'">'+icon(d.local?'device':'speaker',16)+'<span class="one-line">'+esc(d.name)+'</span></button>').join('')
+ const tabs=rooms.map((d,i)=>'<button data-target="'+i+'">'+icon(outputIcon(d),16)+'<span class="one-line">'+esc(d.name)+'</span></button>').join('')
  panel('播放诊断','<div class="trace-toolbar"><div class="trace-targets" role="group" aria-label="查看设备记录">'+tabs+'</div>'+
   '<button id="follow" title="跟随最新记录">实时</button></div>'+
   '<p class="empty" id="trace-empty">正在读取…</p><div id="trace-main" hidden>'+
@@ -88,7 +88,9 @@ export function diagnostics(rooms,selected,demo=false){
   body.hidden=!run
   empty.hidden=!!run
   if(!run){
-   empty.textContent=room.local?'这个网页还没有播放操作。选「本机」点一首歌后，就能在这里看到过程。':
+   empty.textContent=room.local?'这个网页还没有播放操作。选「此浏览器」点一首歌后，就能在这里看到过程。':
+    room.members?'这个组合还没有播放记录。点一首歌后，就能在这里看到播放过程。':
+    room.output?'选择这台电脑扬声器播放一首歌，就能看到播放过程。':
     (room.voice?'还没有收到新的点歌或播放操作。':'这台音箱还没在「在听」开启小爱点歌。')+'通过「在听」网页播放一次后，就能在这里看到过程。'
    return
   }
@@ -104,7 +106,7 @@ export function diagnostics(rooms,selected,demo=false){
   stop();clearTimeout(timer);request?.abort()
   cursor=null;live=true;showMode()
   for(const b of sheet.querySelectorAll('[data-target]'))b.setAttribute('aria-pressed',String(rooms[+b.dataset.target]===room))
-  const label=room.local?'当前标签页':[room.hardware,voiceLabel(room,demo)].filter(Boolean).join(' · ')
+  const label=room.local?'当前标签页':room.output?voiceLabel(room,demo):[room.hardware,voiceLabel(room,demo)].filter(Boolean).join(' · ')
   $('.trace-foot').textContent=label+'　仅保留最近 12 次操作，回看不会出声。'
   body.hidden=true;empty.hidden=false;empty.textContent='正在读取…'
   history=[];$('span',menu).textContent=''

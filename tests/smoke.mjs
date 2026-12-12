@@ -2,6 +2,8 @@
 // and a temporary, empty household. Never launch a user's browser profile.
 import assert from 'node:assert/strict'
 import {checkTouch} from './touch.mjs'
+import {checkGroup} from './group.mjs'
+import {checkOutputs} from './outputs.mjs'
 import {checkGuestAccess} from './guest.mjs'
 import {spawn} from 'node:child_process'
 import {createServer} from 'node:net'
@@ -41,6 +43,8 @@ try{
   const u=new URL(route.request().url())
   return [demo,local].includes(u.origin)?route.continue():route.abort()
  })
+ await checkGroup(ctx,demo,root)
+ await checkOutputs(ctx,demo,root)
  const p=await ctx.newPage()
  p.setDefaultTimeout(3800)
  p.on('pageerror',err=>issues.push(err.message))
@@ -725,7 +729,7 @@ try{
   console.log('OK: WebKit touch, volume, seek, IME and back navigation')
  }
  assert.deepEqual(issues,[])
- console.log('OK: touch, Chinese IME, motion, setup, accounts, transport, independent devices, lyrics, comments, repeat, auto-advance, trace replay, queue, speech, 9 widths and 13 detail layouts')
+ console.log('OK: touch, Chinese IME, motion, setup, accounts, transport, independent devices, multiroom, lyrics, comments, repeat, auto-advance, trace replay, queue, speech, 9 widths and 13 detail layouts')
 }finally{
  await browser?.close()
  for(const child of children)child.kill()

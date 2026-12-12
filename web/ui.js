@@ -39,7 +39,7 @@ export async function api(path,body,signal) {
     throw new Error('连接中断了，请检查家庭网络')
   }
   if (r.status===401) { location.reload(); throw new Error('请重新登录') }
-  if(r.ok && r.headers.get('Content-Type')?.startsWith('image/')) return r.blob()
+  if(r.ok && /^(image\/|application\/zip)/.test(r.headers.get('Content-Type'))) return r.blob()
   const data = await r.json()
   if (!r.ok) throw Object.assign(new Error(data.error||'操作没有完成'),{status:r.status,steps:data.steps})
   return data

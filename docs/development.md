@@ -4,7 +4,7 @@
 
 同时开多个会话时，参考 [并行开发与发布](releases.md) 分开工作目录、集成测试，并为 Mac mini 准备候选版本。
 
-仓库是独立的 Go 模块。运行时只有一个服务，包含 Go 嵌入的 HTML、CSS、JavaScript 和本地示例封面。无需单独托管前端。Go 版本要求见 `go.mod`。Node 只用于测试及重建示例封面。
+仓库是独立的 Go 模块。默认运行一个服务，包含 Go 嵌入的 HTML、CSS、JavaScript 和本地示例封面。无需单独托管前端。Go 版本要求见 `go.mod`。Node 只用于测试及重建示例封面。全屋组合中有小爱音箱时需另行运行[妙播发送端](../extras/miplay/README.md)。仅组合电脑输出时，安装[电脑接收程序](../cmd/zaiting-output/README.md)即可。
 
 ```sh
 go run . -mode demo -listen 127.0.0.1:18562
@@ -32,6 +32,8 @@ go run . -mode demo
 | 返回、面板、选项菜单和提示 | `web/layers.js`、`web/ui.js`、`web/choices.js`、`web/choices.css` |
 | 进度预览、拖动与键盘跳转 | `web/seek.js`、`web/app.js` |
 | 本机音频和队列 | `web/local.js`、`web/local-queue.js`、`internal/home/local.go`、`internal/media/browser.go` |
+| 设备配对、自动发现和延迟校准 | `web/outputs.js`、`internal/home/outputs.go`、`internal/output`、`cmd/zaiting-output`、`internal/media/mixed.go` |
+| 全屋播放、组合音量和发送端 | `web/group.js`、`internal/home/group.go`、`internal/home/sender.go`、`internal/media/miplay.go`、`extras/miplay` |
 | 诊断与回看 | `internal/diagnostic`、`internal/player/diagnostic.go`、`web/trace.js`、`web/flow.js`、`web/diagnostics.js` |
 | 歌词同步、翻译与评论 | `web/reading.js`、`web/lrc.js`、`web/reading.css`、`internal/home/reading.go`、`internal/online/reading.go`、`internal/online/lyric_match.go` |
 | 歌单顺序与循环模式 | `internal/player/mode.go`、`web/local-queue.js`、`web/modes.js` |
@@ -49,6 +51,8 @@ go run . -mode demo
 发往音箱的网页请求和语音命令最终都交给同一个 Room。每台音箱单独串行处理动作，状态读取不等待云端。设备获取新地址并报告播放后，队列才提交变更。读取超时、设备切走或播放失败时，保留最后一次已确认的会话。重启默认暂停。
 
 `Queue.Base` 保存完整的一轮，`Next` 是待播顺序。`Promoted` 仅记录本轮已提前的原清单歌曲 ID，`Anchor` 记住最近一个常规曲目的位置，在连续点歌超过 50 首时仍能切回顺序播放。预约按歌曲 ID 去重，切换模式、重启都保留。开始播放新清单会重置这些状态，开始下一轮时清除提前播放的标记。
+
+全屋播放在内存中复制发起设备的队列，成员的语音和网页控制都指向同一个临时 Room。支持妙播的小爱需已绑定且被发送端发现。已配对的电脑可以选择在线的系统音频输出。AirPlay 和 DLNA 接收端仅支持单独播放。每首歌有独立的会话标识，旧请求无法停止新歌。发送端报告曲尾缓冲播放完毕后，才从共享队列选择下一首。开发时用 `go test ./internal/home ./internal/media ./internal/player ./internal/output ./cmd/zaiting-output` 和 `tests/smoke.mjs` 验证模拟组合，发送端单独测试，默认不连接真实音箱。
 
 小爱轮询首次读取只记录最新时间。一次收到多条新指令时按识别时间整理连续的预约，过滤重复请求和过期记录。最新指令是暂停或非音乐对话时，不补播此前的点歌。回归见 `internal/home/voice_test.go`。
 
