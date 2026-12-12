@@ -6,11 +6,11 @@
 
 在手机或电脑浏览器打开「在听」，就能选歌、切换音箱、看歌词和调音量。选「本机」可直接在浏览器里听。管理员还可以在可信的家庭网络里开启免登录使用。
 
-[静音体验](#先试一下) · [点歌示例](#怎么听) · [家庭设置](#家庭设置) · [Docker 部署](#家庭部署) · [开发与验证](docs/development.md)
+[静音体验](#先试一下) · [点歌示例](#怎么听) · [手机界面](#手机界面) · [家庭设置](#家庭设置) · [Docker 部署](#家庭部署) · [致谢](#致谢)
 
-![在听的家庭遥控器](docs/images/playing.jpg)
+![在听的桌面播放器，客厅正在播放陈绮贞的《旅行的意义》](docs/images/readme/playing.jpg)
 
-在听是独立项目，与小米、网易云音乐无官方关联。小米接入、指令解析和网易云适配等功能沿用了 [madrays 的 TrackFerry](https://github.com/madrays/trackferry) 的 MIT 授权代码。详见[代码来源](NOTICE.md)和[体验设计](docs/experience.md)。暂未接入其他品牌音箱、QQ 音乐、全屋同步或声纹识别。
+特别感谢 [madrays](https://github.com/madrays) 开源 [TrackFerry](https://github.com/madrays/trackferry)。「在听」的小爱点歌和网易云接入都建立在这份工作之上。[查看完整致谢](#致谢)
 
 ## 先试一下
 
@@ -60,29 +60,29 @@ go run . -mode demo -listen 127.0.0.1:18562
 - **边选边听**　在音乐库选好歌后可以继续浏览。底栏能暂停、切歌，点歌名回到播放器。再进音乐库时会保留当前歌单和滚动位置。在歌单内按返回键或 Esc，先回到歌单列表。
 - **最近播放**　展示这位成员在当前音箱或本机标签页的最近 50 首，和网易云全平台的播放历史分开。
 
-![音乐库和底部播放条](docs/images/music-library.jpg)
+![浏览音乐库时，底部的播放条仍可控制客厅音箱](docs/images/readme/music-library.jpg)
 
 ## 歌词和评论
 
 点唱片或「歌词」展开歌曲，再切到「评论」读热门和最新评论。看歌词和评论时，底部仍可暂停、跳转、切歌或查看队列。按 Esc、系统返回键或点左上角收起。在同一首歌的详情里，热门、最新分别保留读到的位置和已加载的评论。换歌后显示新歌的内容。
 
-![逐句歌词与播放控制](docs/images/lyrics.jpg)
+![王菲《但愿人长久》的专辑封面和逐句同步的《水调歌头》](docs/images/readme/lyrics.jpg)
 
 - 有时间标记时，当前歌词随进度高亮，点一句可以跳转。浏览其他段落时自动跟随会暂停，点「回到当前」或等 6 秒恢复。暂停时跳转仍然保持暂停。
 - 支持三种字号。有译文时可切换显示。音箱显示 `≈` 时进度来自估算，可按「校准」每次提前或延后 0.2 秒，点中间的偏移量重置。校准值按浏览器、设备和歌曲保存。
 - 网易云确认缺词时，可点「找同版歌词」。仅在网易云内核对完整歌名、歌手和时长，跳过现场、翻唱等版本，选时长差不超过 1.5 秒的最近一首。匹配结果会标明专辑，仍可能存在录音差异。点「隐藏」即可收起，音频和评论始终使用原曲。纯音乐不会触发补词。
 - 评论支持翻页、查看原回复、日期和赞同数，仅供阅读。歌词和评论通过网易云公开接口按需获取，实际可见内容随平台变化。读取时不发送家庭网易云账号的登录凭据。
 
-<details>
-<summary>手机界面</summary>
+## 手机界面
 
-<p>
-<img src="docs/images/mobile.jpg" alt="手机播放器" width="24%">
-<img src="docs/images/music-library-phone.jpg" alt="手机音乐库" width="24%">
-<img src="docs/images/lyrics-phone.jpg" alt="手机歌词" width="24%">
-<img src="docs/images/comments-phone.jpg" alt="手机评论" width="24%">
+<p align="center">
+<img src="docs/images/readme/mobile.jpg" alt="手机播放器" width="152">
+<img src="docs/images/readme/music-library-phone.jpg" alt="音乐库和底部播放条" width="152">
+<img src="docs/images/readme/queue-phone.jpg" alt="客厅音箱的播放队列" width="152">
+<img src="docs/images/readme/lyrics-phone.jpg" alt="手机逐句歌词" width="152">
 </p>
-</details>
+
+点开图片可查看大图。以上截图取自实际运行的「在听」网页，使用模拟音箱、公开曲目和网易云音乐提供的专辑封面。
 
 ## 播放模式
 
@@ -114,12 +114,6 @@ go run . -mode demo -listen 127.0.0.1:18562
 在「家庭设置」里点「播放诊断」，或在报错旁点「查看过程」。点设备查看该设备最近的操作，点下拉框选择记录，点「回看过程」或拖动时间轴复盘。回看不会发出声音，也不会控制音箱。
 
 节点分别显示指令入口、找歌、推送或浏览器读取、播放设备。灰色表示未经过，黄色表示重试或跳过，红色表示失败。点节点可以查看对应步骤。音箱记录由服务在内存保留每台最近 12 次操作，管理员能看到该音箱的全部记录，成员仅能查看自己的。本机的 12 条记录只在当前网页内存，刷新后清空。诊断只显示在听处理的操作。
-
-<details>
-<summary>查看诊断示例</summary>
-
-![播放步骤与耗时](docs/images/diagnostic.jpg)
-</details>
 
 进一步了解 [从 TrackFerry 学什么](docs/trackferry.md)，包括怎样区分匹配、权限、取流和播放状态的问题。
 
@@ -164,6 +158,7 @@ docker compose exec -T app /zaiting -data /data -check -probe-audio
 
 ## 数据和边界
 
+- 在听是独立项目，与小米、网易云音乐无官方关联。目前支持小爱音箱和浏览器本机播放，暂不支持其他品牌音箱、QQ 音乐、全屋同步或声纹识别。
 - 服务限制局域网来源、请求主机和浏览器写操作。仅在受信任的家庭网络中使用。默认使用 HTTP，请勿映射至公网或与陌生访客共享网络。音乐和小爱功能都需要访问对应的云服务。
 - Docker 以 UID/GID 10001 运行，设置、家庭密码摘要、登录会话和播放进度保存在独立命名卷 `zaiting_private`。第三方会话是可复用凭据，按敏感数据保护。勿上传、公开或发到聊天。不要用 `docker compose down -v` 更新服务。
 - 只向小米提交随机生成、短期有效的局域网音频地址，服务器不把网易云会话发送给音箱。每首 MP3 最多 32 MiB，边读边在内存中缓冲。切歌会短暂持有新旧两首。歌曲不长期写入磁盘。
@@ -171,4 +166,16 @@ docker compose exec -T app /zaiting -data /data -check -probe-audio
 - 网易云若提示额外验证（8821），请先在官方客户端核对账号状态。仅重扫不一定能解决。退出在听里的网易云只清除本地会话，不主动撤销其他应用的授权。
 - 网络或服务不可用时，队列和进度保留。在听收到音箱实际取流和播放反馈后才显示播放中。音箱取不到音频时，检查家庭设备能否访问配置的局域网地址、访客网络隔离和 Mac 防火墙。
 
-更多内容见 [开发与验证](docs/development.md) 和 [代码来源](NOTICE.md)。
+## 致谢
+
+感谢这些项目的作者和贡献者，尤其感谢他们把小爱音箱的接入细节和实现经验公开分享。
+
+| 项目 | 对「在听」的帮助 |
+| --- | --- |
+| [madrays / TrackFerry](https://github.com/madrays/trackferry) | 复用了 MIT 授权的小米接入、指令解析、歌手别名和网易云适配代码。逐步回看点歌过程的设计也受它启发。 |
+| [hanxi / XiaoMusic](https://github.com/hanxi/xiaomusic) | 为小米扫码登录、读取小爱对话和音箱控制提供了参考。 |
+| [Songloft / songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot) | 小米接入模块参考了它的扫码流程、Mina 认证和播放控制请求。 |
+| [Yonsm / MiService](https://github.com/Yonsm/MiService) | 唤醒音箱时，米家请求的签名方式参考了它的实现。 |
+| [skip2 / go-qrcode](https://github.com/skip2/go-qrcode) | 为网易云音乐和小米账号的扫码登录生成二维码。 |
+
+具体的复用范围和第三方许可见[代码来源](NOTICE.md)。播放器交互的参考和取舍见[体验设计](docs/experience.md#借鉴哪些细节)，本地运行和测试方法见[开发与验证](docs/development.md)。

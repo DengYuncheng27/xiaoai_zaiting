@@ -12,16 +12,16 @@
 
 ## 日光唱片机
 
-![播放中的在听](images/playing.jpg)
+![播放中的在听](images/readme/playing.jpg)
 
 白天的遥控器用暖白底和深墨色字。封面为背景提供一点颜色，朱红标出主要播放动作，音量、歌词和评论保持次要。查看歌词时，封面从唱片中心展开，背景变暗，歌名让出空间给正在唱的一句。收起时回到原处。
 
 播放时唱片转动，唱针随进度向内移动。暂停时唱片停下，唱臂归位。换歌、展开和收起只做短过渡。开启减少动态效果后，同样的信息由状态文字、图标和高亮表达。
 
 <p>
-<img src="images/song-list.jpg" alt="浏览每日推荐时仍可控制客厅的播放" width="30%">
-<img src="images/mode-queue.jpg" alt="从队列直接选择播放模式" width="30%">
-<img src="images/lyrics-phone.jpg" alt="在歌词下方控制播放" width="30%">
+<img src="images/readme/music-library-phone.jpg" alt="浏览每日推荐时仍可控制客厅的播放" width="30%">
+<img src="images/readme/mode-queue.jpg" alt="从队列直接选择播放模式" width="30%">
+<img src="images/readme/lyrics-phone.jpg" alt="在歌词下方控制播放" width="30%">
 </p>
 
 ## 借鉴哪些细节
