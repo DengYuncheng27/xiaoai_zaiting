@@ -72,6 +72,7 @@ func TestWatchedReceiver(t *testing.T) {
 	helper := os.Getenv("ZAITING_TEST_RENDERER")
 	name := os.Getenv("ZAITING_TEST_OUTPUT")
 	mirror := os.Getenv("ZAITING_TEST_AIRPLAY_MIRROR")
+	long := mirror != "" && os.Getenv("ZAITING_TEST_AIRPLAY_LONG") == "1"
 	if helper == "" || name == "" {
 		t.Skip("opt-in native test")
 	}
@@ -87,7 +88,13 @@ func TestWatchedReceiver(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	defer h.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 29*time.Second)
+	hold, frames := 2500*time.Millisecond, 244
+	if long {
+		// Exercise two mDNS cache renewal cycles while the receiver plays
+		// a silent MP3. A reconnect with the same device ID is not enough.
+		hold, frames = 5*time.Minute, 12000
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), hold+29*time.Second)
 	defer cancel()
 	addr := srv.Listener.Addr().String()
 	r := renderer{settings: settings{ID: pair.ID, Secret: pair.Secret, Host: addr, Address: addr, Device: name, FFmpeg: decoder, Discover: true, Network: mirror != ""}, helper: helper}
@@ -118,16 +125,21 @@ func TestWatchedReceiver(t *testing.T) {
 	}
 	frame := make([]byte, 417)
 	copy(frame, []byte{0xff, 0xfb, 0x90, 0})
-	duration, err := h.Prepare(ctx, id, "watch", bytes.Repeat(frame, 244))
-	if err != nil || duration < 5*time.Second {
+	duration, err := h.Prepare(ctx, id, "watch", bytes.Repeat(frame, frames))
+	if err != nil || duration < hold+2*time.Second {
 		t.Fatal("prepare", err, duration)
 	}
 	if err = h.Start(ctx, id, "watch", time.Now().Add(350*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2500 * time.Millisecond)
-	if _, ok := h.Level(id, "watch"); !ok {
-		t.Fatal("lost playback")
+	for start := time.Now(); ; {
+		time.Sleep(min(time.Second, hold-time.Since(start)))
+		if _, ok := h.Level(id, "watch"); !ok {
+			t.Fatal("lost playback after", time.Since(start))
+		}
+		if time.Since(start) >= hold {
+			break
+		}
 	}
 	h.Stop(id, "watch")
 	if !h.Idle(id) {

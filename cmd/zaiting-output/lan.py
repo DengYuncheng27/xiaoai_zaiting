@@ -11,18 +11,28 @@ import os
 import sys
 import threading
 import time
+from contextlib import AsyncExitStack
 
 import ifaddr
 import miniaudio
-import pyatv
-from pyatv.conf import AppleTV, ManualService
-from pyatv.const import DeviceState, Protocol
+from pyatv.conf import ManualService
+from pyatv.const import Protocol
+from pyatv.exceptions import HttpError
+from pyatv.protocols.airplay.auth import extract_credentials
+from pyatv.protocols.airplay.utils import AirPlayMajorVersion, get_protocol_version, pct_to_dbfs
+from pyatv.protocols.raop.audio_source import open_source
+from pyatv.protocols.raop.protocols import StreamContext, airplayv1, airplayv2
+from pyatv.protocols.raop.stream_client import StreamClient
+from pyatv.settings import Settings
+from pyatv.support.http import http_connect
+from pyatv.support.rtsp import FRAMES_PER_PACKET, RtspSession
 from zeroconf import IPVersion, ServiceBrowser, ServiceStateChange, Zeroconf
 
 import dlna
 
 RAOP = "_raop._tcp.local."
 MIPLAY = "_mi-connect._udp.local."
+RESOLVE_GRACE = 5  # seconds after a missed lookup of a still-advertised service
 
 
 def emit(payload):
@@ -85,6 +95,8 @@ class Discovery:
         self.changed = threading.Event()
         self.dlna = {}
         self.loopback = set()
+        self.airplay = {}
+        self.missing_since = {}
 
     def changed_service(self, zeroconf, service_type, name, state_change):
         with self.lock:
@@ -99,13 +111,17 @@ class Discovery:
 
     def snapshot(self):
         twins, data = {}, {}
+        unresolved = set()
         with self.lock:
             names = list(self.services.items())
         for name, kind in names:
             info = self.zc.get_service_info(kind, name, timeout=550)
-            if not info:
+            addresses = info.parsed_addresses(IPVersion.V4Only) if info else []
+            if not addresses:
+                if kind == RAOP:
+                    unresolved.add(name)
                 continue
-            for ip in info.parsed_addresses(IPVersion.V4Only):
+            for ip in addresses:
                 if ip in self.loopback or not dlna.private(ip):
                     continue
                 if kind == MIPLAY:
@@ -114,10 +130,43 @@ class Discovery:
                         twins[ip] = key
                 elif kind == RAOP:
                     data[ip] = info
-        items = [airplay(v, k, twins) for k, v in data.items()]
+        items = self.airplay_snapshot(data, twins, unresolved)
         for uid, (name, target, _) in self.dlna.items():
             items.append(destination("dlna", uid, name, target, twins))
         return sorted((item for item in items if item and item["name"]), key=lambda d: d["key"])
+
+    def airplay_snapshot(self, data, twins, unresolved):
+        # Each published change tears down the corresponding renderer. An
+        # independently expiring MiPlay record must not interrupt AirPlay.
+        current = {}
+        for ip, info in data.items():
+            item = airplay(info, ip, twins)
+            if not item:
+                continue
+            key = (info.name, ip)
+            old = self.airplay.get(key)
+            if old and old["key"] == item["key"] and not item["mirror"]:
+                item["mirror"] = old["mirror"]
+            current[key] = item
+
+        # A single 550 ms SRV/TXT/address timeout during mDNS renewal is
+        # inconclusive. Retry promptly, without extending the original deadline.
+        # Explicit withdrawals, new owners of an IP and password changes bypass
+        # this grace period.
+        now = time.monotonic()
+        missing = {}
+        for key, old in self.airplay.items():
+            name, ip = key
+            if name not in unresolved or ip in data or ip in self.loopback:
+                continue
+            if ip in twins and old["mirror"] and twins[ip] != old["mirror"]:
+                continue
+            since = self.missing_since.get(key, now)
+            if now - since < RESOLVE_GRACE:
+                current[key] = old
+                missing[key] = since
+        self.airplay, self.missing_since = current, missing
+        return list(current.values())
 
     def refresh(self):
         self.addresses()
@@ -140,7 +189,10 @@ class Discovery:
                     due = time.monotonic() + 25
                 self.changed.clear()
                 emit(self.snapshot())
-                if self.changed.wait(timeout=max(0.1, due - time.monotonic())):
+                wait = max(0.1, due - time.monotonic())
+                if self.missing_since:
+                    wait = min(wait, 1)
+                if self.changed.wait(timeout=wait):
                     time.sleep(0.5)
         finally:
             browser.cancel()
@@ -151,22 +203,93 @@ def watch():
         Discovery(zc).run()
 
 
+def alac_frame(pcm):
+    """Wrap one pyatv packet of big-endian stereo s16 in a verbatim ALAC frame."""
+    if len(pcm) != 4 * FRAMES_PER_PACKET:
+        raise ValueError("invalid stereo packet")
+    # Channel pair (001), tag and reserved bits (16 zeros), explicit sample
+    # count, no discarded bytes, verbatim (1001), then the 32-bit count.
+    header = ((1 << 20 | 0b1001) << 32) | FRAMES_PER_PACKET
+    samples = (header << (8 * len(pcm))) | int.from_bytes(pcm, "big")
+    # End element (111) and six zero bits to finish the byte.
+    return ((samples << 9) | (0b111 << 6)).to_bytes(len(pcm) + 8, "big")
+
+
+class AlacSession(RtspSession):
+    async def setup(self, headers=None, body=None):
+        # AirPlay 2 uses separate SETUPs for the session and the audio stream.
+        if isinstance(body, dict):
+            for stream in body.get("streams", []):
+                if stream["type"] == 0x60:
+                    stream.update(ct=2, audioFormat=0x40000)  # ALAC 44.1 kHz, 16-bit stereo
+        return await super().setup(headers=headers, body=body)
+
+
+class AlacAirPlayV2(airplayv2.AirPlayV2):
+    async def send_audio_packet(self, transport, rtp_header, audio):
+        # Keep pyatv's encryption, packet numbering and retransmit cache.
+        return await super().send_audio_packet(transport, rtp_header, alac_frame(audio))
+
+
+def raop_client(connection, service):
+    settings = Settings()
+    version = get_protocol_version(service, settings.protocols.raop.protocol_version)
+    props = service.properties
+    # Xiaomi Smart Speaker 2 Pro accepts PCM SETUP but can play silence.
+    # Select the codec per session, without patching pyatv or other receivers.
+    session, protocol = RtspSession, airplayv1.AirPlayV1
+    if version == AirPlayMajorVersion.AirPlayV2:
+        protocol = airplayv2.AirPlayV2
+        if props.get("am") == "QH2P" and "1" in props.get("cn", "").split(","):
+            session, protocol = AlacSession, AlacAirPlayV2
+    context = StreamContext()
+    context.credentials = extract_credentials(service)
+    rtsp = session(connection)
+    return StreamClient(rtsp, context, protocol(context, rtsp), settings)
+
+
 class AirPlay:
     def __init__(self, target):
         self.target = target
         self.client = None
         self.task = None
 
-    async def start(self, data, volume):
+    async def stream(self, data, volume):
         t = self.target
-        config = AppleTV(ipaddress.IPv4Address(t["ip"]), "在听")
-        config.add_service(ManualService(t["id"], Protocol.RAOP, t["port"], t["props"]))
-        self.client = await pyatv.connect(config, asyncio.get_running_loop(), protocol=Protocol.RAOP)
-        await self.client.audio.set_volume(volume)
-        self.task = asyncio.create_task(self.client.stream.stream_file(io.BytesIO(data)))
+        service = ManualService(t["id"], Protocol.RAOP, t["port"], t["props"])
+        async with AsyncExitStack() as cleanup:
+            connection = await http_connect(str(ipaddress.IPv4Address(t["ip"])), t["port"])
+            cleanup.callback(connection.close)
+            self.client = raop_client(connection, service)
+            cleanup.callback(self.client.close)
+            await self.client.initialize(service.properties)
+            ctx = self.client.context
+            source = await open_source(io.BytesIO(data), ctx.sample_rate, ctx.channels, ctx.bytes_per_channel)
+            cleanup.push_async_callback(source.close)
+            # Some receivers only accept a volume change after RECORD. pyatv
+            # ignores a deferred zero, so never start if mute was rejected.
+            deferred = None
+            try:
+                await self.client.set_volume(pct_to_dbfs(volume))
+            except HttpError:
+                if not volume:
+                    raise
+                deferred = volume
+            await self.client.send_audio(source, await source.get_metadata(), volume=deferred)
+            # pyatv also returns normally when its UDP transport closes.
+            # Only a completed stream has drained the receiver's latency.
+            if ctx.padding_sent < ctx.latency:
+                raise OSError("AirPlay transport closed early")
+
+    async def start(self, data, volume):
+        self.task = asyncio.create_task(self.stream(data, volume))
         while not self.task.done():
-            if (await self.client.metadata.playing()).device_state == DeviceState.Playing:
-                return
+            # pyatv announces Playing before RECORD and FLUSH. Wait for the
+            # first audio packet, excluding silence padded at end-of-stream.
+            if self.client:
+                ctx = self.client.context
+                if ctx.head_ts - ctx.start_ts > ctx.padding_sent:
+                    return
             await asyncio.sleep(0.05)
         await self.task
         raise OSError("AirPlay did not start")
@@ -175,14 +298,12 @@ class AirPlay:
         if self.task.done():
             await self.task
         elif volume is not None:
-            await self.client.audio.set_volume(volume)
+            await self.client.set_volume(pct_to_dbfs(volume))
 
     async def close(self):
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
-        if self.client:
-            await asyncio.gather(*self.client.close(), return_exceptions=True)
 
 
 def feed(loop, queue):

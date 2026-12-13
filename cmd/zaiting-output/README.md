@@ -40,14 +40,18 @@ clang++ -std=c++17 -O2 extras/miplay/output/output.cpp -framework CoreAudio -fra
 ```sh
 python3.12 -m venv py
 py/bin/python -m pip install -r requirements.txt
-py/bin/python -m unittest -v test_dlna
+py/bin/python -m unittest -v test_airplay test_dlna
 ```
 
-最后一条为可选的回环测试，需要把 `test_dlna.py` 也放到这个目录。在 `receiver.json` 增加 `"network":true` 和 `"discover":true` 后重启接收程序。允许本地网络访问。试用版支持同一局域网内能用 RAOP 音频串流的 AirPlay 设备，以及带 AVTransport 服务、可播放 MP3 的 DLNA 音箱。网络音箱仅支持单独播放，部分设备需要用音箱调音量。
+最后一条为可选的离线测试，需将 `test_airplay.py` 和 `test_dlna.py` 放到这个目录。在 `receiver.json` 增加 `"network":true` 和 `"discover":true` 后重启接收程序。允许本地网络访问。试用版支持同一局域网内能用 RAOP 音频串流的 AirPlay 设备，以及带 AVTransport 服务、可播放 MP3 的 DLNA 音箱。网络音箱仅支持单独播放，部分设备需要用音箱调音量。
 
 - AirPlay 由 [pyatv](https://pyatv.dev/development/stream/) 发送。需要独立配对码、密码或特殊认证的设备可能无法使用。
+- 小爱智能音箱 2 Pro（QH2P）使用 AirPlay 2 且声明支持 ALAC 时，接收程序自动发送 Apple 无损音频，避免原始 PCM 串流有进度却无声。其他型号沿用原来的音频格式。旧安装需更新接收电脑上的 `lan.py`，只更新家庭服务镜像不会更新接收程序。发送端会等到首个音频包发出才报告就绪，无法直接确认扬声器是否出声。
+- 当 AirPlay 服务仍在广播但地址解析短暂超时时，接收程序会保留原连接并在约 5 秒内复查。妙播广播短暂缺失也会沿用同一台音箱已有的关联。音箱明确撤销服务、换地址或开启密码时会立即按新状态处理。
 - DLNA 使用 SSDP 发现。只有选中音箱并播放时才临时打开 HTTP 音频端口。链接使用随机路径，限定该音箱的 IP，结束后关闭。防火墙要允许该接收器从家庭网络取流。禁用此选项后，电脑输出仍可独立使用。
 - 如果一台小爱同时提供妙播和 AirPlay，程序会尝试按同一地址的设备广播关联两个入口。切换前请先暂停另一条路径。全屋播放选小爱原来的入口。
+
+开发验证可在接收电脑的源码目录运行 `go test -count=1 -v -run '^TestWatchedReceiver$' ./cmd/zaiting-output`。指定 `ZAITING_TEST_RENDERER` 为本机辅助程序 `output` 的绝对路径，`ZAITING_TEST_OUTPUT=auto`，`ZAITING_TEST_AIRPLAY_MIRROR` 为目标小爱的房间 ID，另设 `ZAITING_TEST_AIRPLAY_LONG=1` 可连续验证五分钟。测试使用独立的回环服务，会占用指定音箱，按 8% 音量投放静音片段，检查同一播放会话能否跨过多轮设备发现刷新。需要能在命令行找到 FFmpeg。
 
 ## 手工安装旧式指定输出
 
