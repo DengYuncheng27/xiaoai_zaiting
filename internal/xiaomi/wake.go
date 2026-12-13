@@ -80,7 +80,12 @@ func (c *Client) miotAction(ctx context.Context, s Session, did string, a wakeAc
 
 // miotCall makes one call and returns its result.
 func (c *Client) miotCall(ctx context.Context, s Session, uri string, params any) (json.RawMessage, error) {
-	raw, err := json.Marshal(map[string]any{"params": params})
+	data := map[string]any{"params": params}
+	if uri == "/miotspec/prop/get" {
+		// The default cloud cache can still say "playing" after a screen tap.
+		data["datasource"] = 2
+	}
+	raw, err := json.Marshal(data)
 	if err != nil {
 		return nil, err
 	}

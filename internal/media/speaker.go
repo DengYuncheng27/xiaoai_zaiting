@@ -28,6 +28,8 @@ type Speaker struct {
 	offset              int64
 	open                func(context.Context, string) (*Clip, error)
 	retryDelay, timeout time.Duration
+	panelPlaying        bool // the screen has shown playback on this lease
+	panelPaused         bool // don't discard a screen pause on a missing status
 }
 
 func New(mi Xiaomi, h *Hub, resolve Resolve, id, model string) *Speaker {
@@ -42,12 +44,19 @@ var (
 )
 
 func (s *Speaker) foreign(p xiaomi.PlayStatus) bool {
-	return p.Playing() && xiaomi.UsesMusicAPI(s.model) && p.AudioID != "" && p.AudioID != xiaomi.OurAudioID
+	return (p.Playing() || p.Status == xiaomi.PlayPaused) && xiaomi.UsesMusicAPI(s.model) && p.AudioID != "" && p.AudioID != xiaomi.OurAudioID
 }
 func (s *Speaker) Pause(ctx context.Context) error {
-	if p, err := s.mi.PlayStatus(ctx, s.id); err == nil && s.foreign(p) {
+	p, err := s.mi.PlayStatus(ctx, s.id)
+	if err == nil && s.foreign(p) {
 		return ErrForeign
 	}
+	if pauseErr := s.sendPause(ctx); pauseErr != nil && (err != nil || p.Status != xiaomi.PlayPaused) {
+		return pauseErr
+	}
+	return nil
+}
+func (s *Speaker) sendPause(ctx context.Context) error {
 	if err := s.mi.PlayerOp(ctx, s.id, "pause"); err != nil {
 		return ErrMi
 	}
@@ -60,7 +69,7 @@ func (s *Speaker) Volume(ctx context.Context, v int) error {
 	return nil
 }
 func (s *Speaker) Report(ctx context.Context) (player.Feedback, error) {
-	p, err := s.mi.PlayStatus(ctx, s.id)
+	p, err := s.status(ctx, false)
 	if err != nil {
 		return player.Feedback{}, ErrMi
 	}
@@ -76,6 +85,7 @@ func (s *Speaker) Report(ctx context.Context) (player.Feedback, error) {
 	}
 	report := player.Feedback{
 		Playing: p.Playing(), Paused: p.Status == xiaomi.PlayPaused, Foreign: s.foreign(p),
+		Padded: s.active != nil && len(s.active.tail) > 0, PanelPaused: s.panelPaused,
 		Sent: s.active != nil && s.active.fullySent(), Volume: p.Volume, Position: pos,
 	}
 	if report.Sent && s.active.duration != nil {
@@ -89,6 +99,8 @@ func (s *Speaker) Release() {
 		s.active.clip.Close()
 	}
 	s.active = nil
+	s.panelPlaying = false
+	s.panelPaused = false
 	s.current = player.Item{}
 	s.offset = 0
 }
@@ -143,8 +155,8 @@ func (s *Speaker) retry(ctx context.Context, l *Lease) error {
 	return nil
 }
 func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bool) (player.Delivery, error) {
-	// No Xiaomi request is allowed until both the URL and MP3 have
-	// been verified. Only failures in this phase allow another source.
+	// No transport command is allowed until the URL and MP3 have
+	// been verified. A temporary voice mute is independent of playback.
 	result := player.Delivery{Volume: -1, SourceFailed: true}
 	var c *Clip
 	reuse := s.active != nil && s.current.Owner == it.Owner && s.current.Song.ID == it.Song.ID && s.active.clip.Healthy()
@@ -196,7 +208,7 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 	// Xiaomi may acknowledge REPLACE_ALL over native media without ever
 	// fetching the new URL. Stop only after a playable source is ready.
 	// Same-track seeks take the non-interrupting path with a bounded retry.
-	if s.active == nil {
+	if s.active == nil || ctx.Value(voiceKey{}) != nil {
 		diagnostic.Start(ctx, "send", "暂停原播放", "")
 		pauseErr := s.mi.PlayerOp(ctx, s.id, "pause")
 		if pauseErr != nil {
@@ -254,6 +266,8 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 				diagnostic.Note(ctx, "音箱确认在播")
 			}
 			s.active = lease
+			s.panelPlaying = false
+			s.panelPaused = false
 			s.current = it
 			s.offset = offset
 			committed = true

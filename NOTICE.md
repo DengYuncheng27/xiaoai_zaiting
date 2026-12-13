@@ -5,6 +5,7 @@
 - `internal/auth`、`internal/logx`、`internal/intent`、`internal/names`、`internal/xiaomi` 及相应测试基于该版本。保留扫码、设备、播放和会话接口，精简了登录方式和依赖。
 - `internal/online/netease*.go` 及文本解码、曲目字段沿用其中的网易云适配。由管理员维护家庭连接，限制返回内容，增加每日推荐和单曲详情。
 - `internal/media/clip.go` 的 MP3 帧头解析参考了 TrackFerry 的 `internal/stream/resume.go`。家庭播放只使用所选音乐平台提供的授权完整 MP3。
+- 小爱点歌时的临时静音参考了 TrackFerry 的 `internal/xiaomi/hush.go` 和 `internal/takeover/quiet.go`。在听使用扬声器静音属性，单独管理恢复记录。
 - 沿用的小米模块在[扫码和认证](internal/xiaomi/client.go)及[音箱播放控制](internal/xiaomi/player.go)中注明了 [XiaoMusic](https://github.com/hanxi/xiaomusic) 和 [songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot) 的参考实现。[唤醒音箱](internal/xiaomi/wake.go)时的请求签名参考了 [MiService](https://github.com/Yonsm/MiService)。
 - 随项目使用的二维码生成库 [go-qrcode](https://github.com/skip2/go-qrcode) 遵循其 [MIT 许可证](LICENSES/go-qrcode.txt)。
 - 播放模式参考 TrackFerry 的 `web/src/playlist.ts`、`web/src/here.ts` 和 `internal/takeover/watch.go`，歌词与评论的公开资源路径参考 `internal/online/art.go`、`internal/api/fills.go` 和 `internal/comments/comments.go`。在听单独实现了播放队列、歌词解析、评论过滤及阅读界面。

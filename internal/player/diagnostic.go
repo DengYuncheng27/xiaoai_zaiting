@@ -46,5 +46,11 @@ func (r *Room) lost(ctx context.Context, item Item, reason, message string) {
 }
 
 func (r *Room) Voice(ctx context.Context, member string, a Action, lag int64) error {
-	return r.perform(ctx, member, a, "小爱语音", lag)
+	return r.VoiceFrom(ctx, r, member, a, lag)
+}
+
+// A shared room is controlled by one speaking member. Only that speaker
+// can be answering the user, not every output in the group.
+func (r *Room) VoiceFrom(ctx context.Context, source *Room, member string, a Action, lag int64) error {
+	return r.perform(ctx, member, a, source, lag)
 }

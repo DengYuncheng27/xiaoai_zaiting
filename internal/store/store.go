@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
 )
 
 func Load(file string, v any) error {
@@ -58,5 +61,19 @@ func save(file string, v any, publish func(string, string) error) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return publish(f.Name(), file)
+	err = publish(f.Name(), file)
+	if runtime.GOOS == "windows" {
+		// A reader without delete sharing can briefly block replacement
+		// of room.json during pause. Retry the same synced file for up to
+		// 155 ms. Never remove the old state or turn a link into a rename.
+		const sharingViolation = syscall.Errno(32)
+		for delay := 5 * time.Millisecond; delay <= 80*time.Millisecond; delay *= 2 {
+			if !errors.Is(err, os.ErrPermission) && !errors.Is(err, sharingViolation) {
+				break
+			}
+			time.Sleep(delay)
+			err = publish(f.Name(), file)
+		}
+	}
+	return err
 }

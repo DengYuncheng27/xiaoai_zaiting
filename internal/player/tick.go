@@ -65,8 +65,9 @@ func (r *Room) Tick(ctx context.Context) {
 	if r.device != nil {
 		now := r.now()
 		interval := 2200 * time.Millisecond
-		if r.localClock {
-			// Desktop outputs and shared groups report locally.
+		if r.localClock || !r.replyAt.IsZero() || r.lastReport.Equal(r.startedAt) {
+			// Take a baseline on a new stream. Only local clocks and
+			// brief checks while Xiao AI answers keep this faster pace.
 			interval = 500 * time.Millisecond
 		}
 		if now.Sub(r.lastReport) < interval && (r.tailAt.IsZero() || now.Before(r.tailAt)) {
@@ -86,7 +87,7 @@ func (r *Room) Tick(ctx context.Context) {
 			}
 			r.missed++
 			if r.missed >= 3 {
-				if r.localClock {
+				if r.localClock || !r.quietAt.IsZero() {
 					r.device.Release()
 				}
 				r.put(r.Snapshot(), false)
@@ -112,13 +113,16 @@ func (r *Room) Tick(ctx context.Context) {
 			}
 			return
 		}
-		if r.inSilentTail(report) {
+		if r.interrupted(ctx, report, now) {
+			return
+		}
+		// A local sender consumes its queue only on an explicit Finished.
+		if !r.localClock && r.inSilentTail(report) {
 			endReason = "原曲已完整发送，按音频帧时长在静音段内切歌，防止音箱重播开头"
-		} else if r.heldAtEnd(report) {
+		} else if !r.localClock && r.heldAtEnd(report) {
 			endReason = "音频已完整发送，进度到达末尾后音箱仍连续 8 秒以上报告在播"
 		}
 		if report.Playing && endReason == "" {
-			r.quiet = 0
 			r.mu.Lock()
 			if report.Volume >= 0 {
 				r.snap.Volume = report.Volume
@@ -135,36 +139,15 @@ func (r *Room) Tick(ctx context.Context) {
 			return
 		}
 		st = r.Status()
-		d = st.Current.Song.DurationMS
-		// A short silent interval can be a voice assistant interruption.
-		nearEnd := d > 0 && st.Position >= max(d-3500, 0)
-		// A QH2P can signal both a manual pause and natural completion as
-		// status 2 without timing. A pause first seen inside the music
-		// must not become completion just because our estimate kept moving.
-		atBoundary := d > 0 && st.Position >= d-250 && report.Position < 0
-		if report.AudioMS > 0 && r.quiet > 0 {
-			atBoundary = false
-		}
-		if !nearEnd || report.Paused && !atBoundary {
-			r.quiet++
-			if r.quiet < 2 {
-				return
-			}
-			r.device.Release()
-			s := r.Snapshot()
-			if report.Position >= 0 && report.Position < d && report.Paused {
-				s.Position = report.Position
-			}
-			r.put(s, false)
-			return
-		}
 		// Dropping the URL cannot stop a speaker playing buffered data.
 		// Silence it before resolving another song, even at the end of a list.
 		if endReason != "" {
-			if err := r.device.Pause(ctx); err != nil {
+			if err := r.pauseAtEnd(ctx); err != nil {
 				r.device.Release()
 				r.put(r.Snapshot(), false)
-				r.lost(ctx, st.Current, "曲末暂停未确认", Message(err))
+				if !errors.Is(err, ErrAlreadyPaused) {
+					r.lost(ctx, st.Current, "曲末暂停未确认", Message(err))
+				}
 				return
 			}
 		}

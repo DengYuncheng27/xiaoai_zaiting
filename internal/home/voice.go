@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"zaiting/internal/intent"
 	"zaiting/internal/player"
 	"zaiting/internal/xiaomi"
 )
@@ -22,6 +23,7 @@ type cursor struct {
 type heard struct {
 	action player.Action
 	stamp  int64
+	volume bool // native volume change, never forwarded as a player command
 }
 
 // A poll can include several requests made while the previous song was
@@ -42,7 +44,7 @@ func (v *cursor) take(records []xiaomi.Record, now time.Time) []heard {
 	slices.SortStableFunc(fresh, func(a, b xiaomi.Record) int { return cmp.Compare(b.Time, a.Time) })
 	lastID := v.lastID
 	v.stamp, v.lastID = fresh[0].Time, fresh[0].RequestID
-	if first || v.lastID != "" && v.lastID == lastID {
+	if first {
 		return nil
 	}
 	var batch []heard
@@ -57,19 +59,35 @@ func (v *cursor) take(records []xiaomi.Record, now time.Time) []heard {
 			}
 			seen[r.RequestID] = true
 		}
+		if intent.VolumeAdjustment(r.Query) {
+			if len(batch) == 0 {
+				batch = append(batch, heard{stamp: r.Time, volume: true})
+			}
+			if batch[0].volume {
+				continue
+			}
+			break
+		}
 		act, err := player.Interpret(r.Query)
 		if err != nil {
+			break
+		}
+		if len(batch) > 0 && batch[0].volume {
+			// A volume adjustment must not supersede a pause from this poll.
+			if act.Kind == "pause" || act.Kind == "stop" {
+				return []heard{{action: act, stamp: r.Time}}
+			}
 			break
 		}
 		if len(batch) > 0 && act.Kind != "enqueue" {
 			// A new playback request followed immediately by "next" supplies
 			// the queue to which those bookings belong.
 			if batch[0].action.Kind == "enqueue" && (act.Kind == "play" || act.Kind == "start") {
-				batch = append(batch, heard{act, r.Time})
+				batch = append(batch, heard{action: act, stamp: r.Time})
 			}
 			break
 		}
-		batch = append(batch, heard{act, r.Time})
+		batch = append(batch, heard{action: act, stamp: r.Time})
 		if act.Kind != "enqueue" && act.Kind != "play" {
 			break
 		}
@@ -86,6 +104,19 @@ func (a *App) voiceState(id, word string) {
 	a.voice[id] = word
 }
 func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
+	turns := make(chan []heard)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		processVoice(ctx, turns, func(c context.Context, turn heard) error {
+			// Voice never takes an identity from the speaker or caller.
+			owner := a.members.adminID()
+			if owner == "" || a.services.Default() == "" {
+				return nil
+			}
+			return a.voiceAction(c, d, p, owner, turn)
+		})
+	})
+	defer wg.Wait()
 	var v cursor
 	a.voiceState(d.ID, "connecting")
 	delay := time.Duration(0)
@@ -96,6 +127,7 @@ func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
 			return
 		case <-time.After(delay):
 		}
+		started := time.Now()
 		c, cancel := context.WithTimeout(ctx, 5*time.Second)
 		recs, err := a.mi.Conversations(c, d.Device, d.Hardware, 5)
 		cancel()
@@ -103,6 +135,11 @@ func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
 			return
 		}
 		if err != nil {
+			if misses == 0 && xiaomi.Hiccup(err) {
+				misses++
+				delay = 150 * time.Millisecond
+				continue
+			}
 			misses++
 			if misses >= 2 {
 				a.voiceState(d.ID, "offline")
@@ -111,7 +148,9 @@ func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
 			continue
 		}
 		misses = 0
-		delay = 1200 * time.Millisecond
+		// Poll from the start of the previous read. A long cloud call
+		// should not add another full interval before seeing a request.
+		delay = max(150*time.Millisecond, 500*time.Millisecond-time.Since(started))
 		batch := v.take(recs, time.Now())
 		if a.services.Default() == "" {
 			a.voiceState(d.ID, "account")
@@ -121,25 +160,74 @@ func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
 		if len(batch) == 0 {
 			continue
 		}
-		// No speaker or caller chooses an identity for a voice request.
-		owner := a.members.adminID()
-		if owner == "" {
-			continue
-		}
-		for _, turn := range batch {
-			if ctx.Err() != nil {
-				return
-			}
-			if e := a.voiceAction(ctx, d, p, owner, turn); errors.Is(e, player.ErrBusy) {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(400 * time.Millisecond):
-				}
-				_ = a.voiceAction(ctx, d, p, owner, turn)
-			}
+		select {
+		case turns <- batch:
+		case <-ctx.Done():
+			return
 		}
 	}
+}
+
+// Poll even during a slow search. Dispatch in order on one speaker and
+// interrupt pending playback as soon as a newer pause or stop is heard.
+func processVoice(ctx context.Context, turns <-chan []heard, apply func(context.Context, heard) error) {
+	var pending []heard
+	var done <-chan struct{}
+	var cancel context.CancelCauseFunc
+	for {
+		if done == nil && len(pending) != 0 {
+			turn := pending[0]
+			pending = pending[1:]
+			done, cancel = startTurn(ctx, turn, apply)
+		}
+		select {
+		case <-ctx.Done():
+			if done != nil {
+				<-done
+			}
+			return
+		case <-done:
+			done = nil
+		case batch, ok := <-turns:
+			if !ok {
+				if done != nil {
+					cancel(nil)
+					<-done
+				}
+				return
+			}
+			if len(batch) == 0 {
+				continue
+			}
+			if kind := batch[0].action.Kind; kind == "pause" || kind == "stop" {
+				pending = nil
+				if done != nil {
+					cancel(player.ErrVoiceStopped)
+				}
+			}
+			// Xiaomi returns at most five records. Bound the backlog even
+			// if its clock or request IDs misbehave.
+			pending = append(pending, batch...)
+			pending = pending[max(0, len(pending)-16):]
+		}
+	}
+}
+
+func startTurn(ctx context.Context, turn heard, apply func(context.Context, heard) error) (<-chan struct{}, context.CancelCauseFunc) {
+	c, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel(nil)
+		if errors.Is(apply(c, turn), player.ErrBusy) {
+			select {
+			case <-c.Done():
+			case <-time.After(400 * time.Millisecond):
+				_ = apply(c, turn)
+			}
+		}
+	}()
+	return done, cancel
 }
 
 // Each room advances independently. Voice observers run only for opt-in

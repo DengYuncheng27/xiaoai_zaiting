@@ -29,6 +29,8 @@ type Delivery struct {
 }
 type Feedback struct {
 	Playing, Paused, Foreign bool
+	Padded                   bool  // this stream includes extra silence, so pause at the music boundary is not EOF
+	PanelPaused              bool  // did the speaker screen change from playing to paused on this delivery?
 	Sent                     bool  // the complete audio response, including a seek suffix, has been sent
 	AudioMS                  int64 // measured end of music before a speaker-only silent tail, zero if unavailable
 	Position                 int64
@@ -81,7 +83,10 @@ type Room struct {
 	lastReport    time.Time
 	endSince      time.Time
 	tailAt        time.Time // one extra status check just inside a known silent tail
-	missed, quiet int
+	missed        int
+	quietAt       time.Time // first silent report freezes the clock while a second report is pending
+	startedAt     time.Time // last confirmed delivery, independent of volume/mode edits
+	replyAt       time.Time // a recent, non-transport voice command during this delivery
 	// Only the most recently confirmed direct request may be corrected.
 	// These fields are transient, guarded by op. No speech is stored.
 	requestAt     time.Time
@@ -123,9 +128,13 @@ func OpenOutput(lib music.Library, device Device, path string) (*Room, error) {
 }
 
 func (r *Room) position() int64 {
+	return r.positionAt(r.now())
+}
+
+func (r *Room) positionAt(at time.Time) int64 {
 	p := r.snap.Position
-	if !r.since.IsZero() {
-		p += max(0, r.now().Sub(r.since).Milliseconds())
+	if !r.since.IsZero() && r.quietAt.IsZero() {
+		p += max(0, at.Sub(r.since).Milliseconds())
 	}
 	if d := r.snap.Queue.Current.Song.DurationMS; d > 0 {
 		p = min(p, d)
@@ -242,6 +251,9 @@ func (r *Room) put(s Snapshot, playing bool) {
 	r.since = time.Time{}
 	if playing {
 		r.since = r.now()
+	} else {
+		r.quietAt = time.Time{}
+		r.replyAt = time.Time{}
 	}
 	r.mu.Unlock()
 	r.persist()
@@ -256,18 +268,18 @@ func (r *Room) complete(err error) {
 }
 
 func (r *Room) Do(ctx context.Context, member string, a Action) error {
-	origin := "网页"
-	if a.Kind == "speak" {
-		origin = "文字点歌"
-	}
-	return r.perform(ctx, member, a, origin, 0)
+	return r.perform(ctx, member, a, nil, 0)
 }
-func (r *Room) perform(ctx context.Context, member string, a Action, origin string, lag int64) (err error) {
+func (r *Room) perform(ctx context.Context, member string, a Action, source *Room, lag int64) (err error) {
+	origin := "网页"
 	at := r.now()
-	if origin == "小爱语音" {
+	if source != nil {
+		origin = "小爱语音"
 		// The listener polls Xiaomi. Count from the detected request rather
 		// than the end of polling, searching or fetching the recording.
 		at = at.Add(-time.Duration(min(max(lag, 0), 12500)) * time.Millisecond)
+	} else if a.Kind == "speak" {
+		origin = "文字点歌"
 	}
 	if !r.commands.TryLock() {
 		return ErrBusy
@@ -282,9 +294,14 @@ func (r *Room) perform(ctx context.Context, member string, a Action, origin stri
 	r.working(a.Kind)
 	ctx = r.startTrace(ctx, member, origin, a)
 	defer func() {
-		if a.voice && errors.Is(err, music.ErrUnclaimed) {
+		if a.voice && err != nil && errors.Is(context.Cause(ctx), ErrVoiceStopped) {
+			diagnostic.Start(ctx, "output", "已取消点歌", ErrVoiceStopped.Error())
+			diagnostic.Pass(ctx)
+			err = nil
+		} else if a.voice && errors.Is(err, music.ErrUnclaimed) {
 			diagnostic.Start(ctx, "output", "未接管", "保留原队列，不打断小爱")
 			diagnostic.Pass(ctx)
+			r.replyAt = time.Time{}
 			r.nativeUntil = r.now().Add(12 * time.Second)
 			err = nil
 		} else {
@@ -292,7 +309,7 @@ func (r *Room) perform(ctx context.Context, member string, a Action, origin stri
 		}
 		r.complete(err)
 	}()
-	if origin == "小爱语音" {
+	if source != nil {
 		diagnostic.Note(ctx, "从小米识别到收到指令约 "+time.Duration(max(lag, 0)*int64(time.Millisecond)).String())
 	}
 	if a.Kind == "speak" {
@@ -301,9 +318,21 @@ func (r *Room) perform(ctx context.Context, member string, a Action, origin stri
 			return err
 		}
 	}
-	a.voice = origin == "小爱语音"
+	a.voice = source != nil
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if a.voice && (a.Kind == "mode" || a.Kind == "finish" || a.Kind == "enqueue") {
+		r.expectReply(at)
+	}
+	if a.voice && r.takesPlayback(a) {
+		if speaker, ok := source.device.(interface {
+			BeginVoice(context.Context) (context.Context, func())
+		}); ok {
+			var release func()
+			ctx, release = speaker.BeginVoice(ctx)
+			defer release()
+		}
+	}
 	return r.apply(ctx, member, a, at)
 }
 
@@ -313,6 +342,12 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 	playing := !r.since.IsZero()
 	if a.Revision != 0 && a.Revision != s.Revision {
 		return ErrChanged
+	}
+	if a.Kind == "pause" || a.Kind == "stop" {
+		r.replyAt = time.Time{}
+		if q.Empty() && a.voice {
+			return nil
+		}
 	}
 	if q.Empty() && !slices.Contains([]string{"play", "start", "enqueue", "only", "volume", "mode"}, a.Kind) {
 		return ErrNoSong
@@ -385,6 +420,9 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 			}
 			song = c.Songs[0]
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		diagnostic.Song(ctx, song.Title, song.Artist)
 		if s.Ended && a.Kind == "enqueue" {
 			a.Kind = "play"
@@ -429,7 +467,7 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 	case "pause", "stop":
 		diagnostic.Start(ctx, "output", "暂停播放", "")
 		if playing && r.device != nil {
-			if err := r.device.Pause(ctx); err != nil {
+			if err := r.device.Pause(ctx); err != nil && !errors.Is(err, ErrAlreadyPaused) {
 				return err
 			}
 			r.device.Release()
@@ -478,7 +516,11 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		changed = false
 	case "resume":
 		if playing {
-			return nil
+			if r.device == nil || r.localClock || !a.voice && r.quietAt.IsZero() {
+				return nil
+			}
+			// The screen may have paused between regular polls.
+			return r.checkResume(ctx)
 		}
 		if s.Ended || (q.Current.Song.DurationMS > 0 && s.Position >= q.Current.Song.DurationMS) {
 			s.Position = 0
@@ -512,6 +554,9 @@ func (r *Room) advance(ctx context.Context, q *Queue) error {
 	return q.forward()
 }
 func (r *Room) play(ctx context.Context, s Snapshot, replace bool, a Action, correcting bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	kind := a.Kind
 	canSkip := kind == "start" || kind == "next"
 	diagnostic.Song(ctx, s.Queue.Current.Song.Title, s.Queue.Current.Song.Artist)
@@ -524,6 +569,11 @@ func (r *Room) play(ctx context.Context, s Snapshot, replace bool, a Action, cor
 			diagnostic.Song(ctx, s.Queue.Current.Song.Title, s.Queue.Current.Song.Artist)
 			allowFallback := a.voice || kind == "next" && s.Queue.Current.Voice
 			delivery, err := r.push(ctx, &s, replace, allowFallback)
+			if err == nil && errors.Is(context.Cause(ctx), ErrVoiceStopped) {
+				// The acknowledgement raced the newer command. The speaker
+				// may already be playing, but the queue hasn't changed yet.
+				delivery.Interrupted, err = true, ctx.Err()
+			}
 			if err == nil {
 				s.Position = delivery.Offset
 				if delivery.Volume >= 0 {
@@ -535,6 +585,13 @@ func (r *Room) play(ctx context.Context, s Snapshot, replace bool, a Action, cor
 				break
 			}
 			if delivery.Interrupted {
+				// A late pause can arrive after the speaker accepted the URL
+				// but before we committed the handoff.
+				if errors.Is(context.Cause(ctx), ErrVoiceStopped) {
+					stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+					_ = r.device.Pause(stop)
+					cancel()
+				}
 				previous := r.Snapshot()
 				r.device.Release()
 				r.put(previous, false)
@@ -559,12 +616,18 @@ func (r *Room) play(ctx context.Context, s Snapshot, replace bool, a Action, cor
 	}
 	r.nativeUntil = time.Time{}
 	r.missed = 0
-	r.quiet = 0
 	r.lastReport = r.now()
+	r.startedAt = r.lastReport
+	r.replyAt = time.Time{}
+	r.mu.Lock()
+	r.quietAt = time.Time{}
+	r.mu.Unlock()
 	if correcting {
 		diagnostic.Note(ctx, "已纠正刚才的临时点歌，保留原清单和预约")
 	}
-	r.listened(s.Queue.Current, kind, correcting)
+	if kind != "resume" || !replace {
+		r.listened(s.Queue.Current, kind, correcting)
+	}
 	r.put(s, true)
 	return nil
 }

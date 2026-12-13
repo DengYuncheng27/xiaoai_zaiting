@@ -13,6 +13,22 @@ func unavailableAudio(err error) bool {
 	return errors.Is(err, online.ErrRestricted) || errors.Is(err, online.ErrTrial) || errors.Is(err, online.ErrNoAudio)
 }
 
+// Only live requests that start audio can mask a system answer. A queued
+// song's Voice bit controls source matching, never future speaker control.
+func (r *Room) takesPlayback(a Action) bool {
+	switch a.Kind {
+	case "start", "play", "only":
+		return true
+	case "enqueue":
+		return r.snap.Queue.Empty() || r.snap.Ended
+	case "next":
+		return !r.snap.Queue.Empty() && r.snap.Queue.HasNext()
+	case "previous":
+		return r.snap.Queue.hasPrevious()
+	}
+	return false
+}
+
 // push only tries a substitute before any speaker operation. A link
 // obtained when booking can expire, and a valid URL can still fail MP3
 // validation. Neither means the listener asked for a different song.

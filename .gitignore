@@ -17,6 +17,7 @@ zaiting.exe
 *.key
 *.pem
 room-*.json
+quiet-*.json
 sessions.json
 setup.txt
 cloud-*.json

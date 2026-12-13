@@ -338,6 +338,7 @@ func (a *App) action(ctx context.Context, id, user string, act player.Action) er
 }
 
 func (a *App) voiceAction(ctx context.Context, d speaker, p *player.Room, user string, turn heard) error {
+	source := p
 	a.routing.RLock()
 	defer a.routing.RUnlock()
 	a.mu.RLock()
@@ -359,10 +360,11 @@ func (a *App) voiceAction(ctx context.Context, d speaker, p *player.Room, user s
 	if ctx.Err() != nil || time.Now().UnixMilli()-turn.stamp > 12500 {
 		return nil
 	}
-	if turn.action.Kind == "resume" && p.Status().Playing {
-		p.Tick(ctx)
+	if turn.volume {
+		p.SpeakerVolume(ctx, time.UnixMilli(turn.stamp))
+		return nil
 	}
-	return p.Voice(ctx, user, turn.action, time.Now().UnixMilli()-turn.stamp)
+	return p.VoiceFrom(ctx, source, user, turn.action, time.Now().UnixMilli()-turn.stamp)
 }
 
 // A QQ login change must not interrupt a song playing through NetEase,

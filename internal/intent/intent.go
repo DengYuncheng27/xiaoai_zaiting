@@ -36,10 +36,21 @@ func (i Intent) Music() bool { return i.Kind != KindNone }
 
 var controls = map[string]string{
 	"暂停": "pause", "暂停播放": "pause", "暂停一下": "pause", "先暂停": "pause",
+	"暂停音乐": "pause", "暂停一下音乐": "pause", "音乐暂停": "pause", "暂停一下播放": "pause",
+	"暂停这首歌": "pause", "把音乐暂停": "pause", "先停一下": "pause", "停一下": "pause", "停一会儿": "pause",
+	"暂停放歌": "pause", "先暂停一下": "pause", "音乐停一下": "pause", "暂停播放音乐": "pause",
 	"继续": "resume", "继续播放": "resume", "接着放": "resume", "接着播": "resume",
+	"继续放": "resume", "继续播": "resume", "继续放歌": "resume", "继续播放音乐": "resume", "接着播放": "resume", "恢复播放": "resume",
+	"继续播歌": "resume", "继续播放歌曲": "resume", "继续放音乐": "resume", "接着放歌": "resume", "接着放音乐": "resume",
 	"下一首": "next", "下一曲": "next", "切歌": "next", "换一首": "next", "换首歌": "next", "换一首歌": "next", "播放下一首": "next",
+	"下一首歌": "next", "播放下一首歌": "next", "切到下一首": "next", "放下一首": "next", "换下一首": "next",
+	"播放下一曲": "next", "换下一首歌": "next", "切下一首": "next", "放下一首歌": "next",
 	"上一首": "previous", "上一曲": "previous", "播放上一首": "previous",
+	"上一首歌": "previous", "播放上一首歌": "previous", "切到上一首": "previous", "放上一首": "previous",
+	"播放上一曲": "previous", "放上一首歌": "previous",
 	"停止": "stop", "停止播放": "stop", "别放了": "stop", "关闭音乐": "stop", "停止音乐": "stop",
+	"停止放歌": "stop", "停止播放音乐": "stop", "别播了": "stop", "不要放了": "stop", "关掉音乐": "stop",
+	"停止播歌": "stop", "把音乐关掉": "stop", "把音乐关了": "stop", "把歌停了": "stop", "别放歌了": "stop",
 }
 
 // alarmDismissPhrases 仅在闹钟响铃窗口期内用于兜底识别“关闭闹钟”类习惯口令。

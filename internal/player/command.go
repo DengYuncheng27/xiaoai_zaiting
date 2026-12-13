@@ -28,6 +28,7 @@ var (
 	ErrEnd          = errors.New("已经是最后一首")
 	ErrPrevious     = errors.New("已经是第一首")
 	ErrBusy         = errors.New("音箱正在处理上一个请求，请稍后再试")
+	ErrVoiceStopped = errors.New("已收到新的暂停或停止指令")
 	ErrChanged      = errors.New("队列已经变化，请重新选择")
 	ErrInvalid      = errors.New("无效的操作")
 )
@@ -78,7 +79,7 @@ func interpret(q string) (Action, error) {
 		return Action{Kind: "next"}, nil
 	}
 	mode := "play"
-	for _, prefix := range []string{"下一首播放", "下一首放", "下一首听", "接下来播放", "下首放", "下一首来", "只播放", "只放", "只听", "插播"} {
+	for _, prefix := range []string{"下一首歌播放", "下一首歌放", "下一首播放", "下一首放", "下一首听", "接下来播放", "下首放", "下一首来", "只播放", "只放", "只听", "插播"} {
 		if tail, ok := strings.CutPrefix(q, prefix); ok && strings.TrimSpace(tail) != "" {
 			mode = "enqueue"
 			if strings.HasPrefix(prefix, "只") {

@@ -99,11 +99,13 @@ type Manager struct {
 
 	gen int // bumped by Unlink, so a login still finishing does not write back
 
-	syncMu   sync.Mutex // serialises syncs and token renewals
-	tried    time.Time  // last renewal that failed; with syncMu
-	triedErr error
-	miot     *Session  // a Mi Home token; with syncMu
-	renewed  time.Time // last renewal that worked; with syncMu
+	syncMu    sync.Mutex // serialises syncs and token renewals
+	tried     time.Time  // last renewal that failed; with syncMu
+	triedErr  error
+	miot      *Session                 // a Mi Home token; with syncMu
+	renewed   time.Time                // last renewal that worked; with syncMu
+	panels    map[string]*speakerPanel // only speakers from this account's latest sync
+	panelSync chan struct{}
 }
 
 // ErrUnlinked means the account was unlinked while the login that was linking it still ran.
@@ -111,7 +113,7 @@ var ErrUnlinked = &Error{Kind: KindExpired, Detail: "the account was unlinked me
 
 // NewManager loads credentials from path (data/private/xiaomi.json) if present.
 func NewManager(client *Client, path string, sink DeviceSink, log *slog.Logger) (*Manager, error) {
-	m := &Manager{client: client, path: path, sink: sink, log: log}
+	m := &Manager{client: client, path: path, sink: sink, log: log, panelSync: make(chan struct{}, 1)}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -191,6 +193,7 @@ func (m *Manager) Unlink() error {
 	defer m.mu.Unlock()
 	m.gen++ // a login still finishing must not write the account back
 	m.sess, m.relink, m.lastSync, m.miot = nil, false, nil, nil
+	m.panels = nil
 	if err := os.Remove(m.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -364,6 +367,9 @@ func (m *Manager) link(ctx context.Context, s Session) (SyncInfo, error) {
 	s.LinkedAt = time.Now()
 	s, err := m.client.Exchange(ctx, s)
 	if err == nil {
+		// Do not let an in-flight Mi Home token refresh from the
+		// previous account replace the new login or its device mapping.
+		m.syncMu.Lock()
 		// The check and the writes are one step under mu: an Unlink comes wholly before them
 		// (the login is refused) or wholly after (it removes what was written). A login that
 		// finishes after an Unlink never brings the account or its credentials file back.
@@ -374,17 +380,17 @@ func (m *Manager) link(ctx context.Context, s Session) (SyncInfo, error) {
 		default:
 			if err = m.save(&s); err == nil {
 				m.sess, m.relink = &s, false
+				m.triedErr = nil
+				m.miot, m.panels = nil, nil
 			}
 		}
 		m.mu.Unlock()
+		m.syncMu.Unlock()
 	}
 	if err != nil {
 		m.log.Warn("小米　关联失败", "类型", KindOf(err), "原因", err)
 		return SyncInfo{}, err
 	}
-	m.syncMu.Lock()
-	m.triedErr = nil
-	m.syncMu.Unlock()
 	m.log.Info("小米　已关联", "账号", maskUserID(s.UserID))
 	return m.Sync(ctx), nil
 }
@@ -500,6 +506,7 @@ func (m *Manager) sync(ctx context.Context) SyncInfo {
 		if err := m.sink(ctx, devs); err != nil {
 			return fail(SyncError, fmt.Errorf("save devices: %w", err))
 		}
+		m.bindPanels(s.UserID, devs)
 		info.Outcome, info.Count, info.Variant = SyncOK, len(devs), v.name
 		return info
 	}
@@ -509,6 +516,7 @@ func (m *Manager) sync(ctx context.Context) SyncInfo {
 		}
 		return fail(SyncError, firstErr)
 	}
+	m.panels = nil
 	info.Outcome = SyncEmpty
 	return info
 }
@@ -520,7 +528,8 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
-	for i := 1; ; i++ {
+	var panelRetry <-chan time.Time
+	for i := 0; ; {
 		// A sync that failed (the NAS starts before its network does) is not left for an hour.
 		var soon <-chan time.Time
 		if st := m.Status(); st.Linked && st.LastSync != nil && st.LastSync.Outcome == SyncError {
@@ -530,9 +539,22 @@ func (m *Manager) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-m.panelSync:
+			panelRetry = nil
+			m.guarded(func() {
+				if !m.preparePanels(ctx) {
+					panelRetry = time.After(time.Minute)
+				}
+			})
+			continue
+		case <-panelRetry:
+			panelRetry = nil
+			m.refreshPanels()
+			continue
 		case <-soon:
 			late = true
 		case <-t.C:
+			i++
 		}
 		s := m.session()
 		if s == nil {

@@ -60,7 +60,11 @@ go run . -mode demo
 
 全屋播放在内存中复制发起设备的队列，成员的语音和网页控制都指向同一个临时 Room。支持妙播的小爱需已绑定且被发送端发现。已配对的电脑可以选择在线的系统音频输出。AirPlay 和 DLNA 接收端仅支持单独播放。每首歌有独立的会话标识，旧请求无法停止新歌。发送端报告曲尾缓冲播放完毕后，才从共享队列选择下一首。开发时用 `go test ./internal/home ./internal/media ./internal/player ./internal/output ./cmd/zaiting-output` 和 `tests/smoke.mjs` 验证模拟组合，发送端单独测试，默认不连接真实音箱。
 
-小爱轮询首次读取只记录最新时间。一次收到多条新指令时按识别时间整理连续的预约，过滤重复请求和过期记录。最新指令是暂停或非音乐对话时，不补播此前的点歌。回归见 `internal/home/voice_test.go`。
+小爱轮询首次读取只记录最新时间。一次收到多条新指令时按识别时间整理连续的预约，过滤重复请求和过期记录。每台设备单独按序执行，找歌期间继续轮询。新到的暂停或停止会取消正在准备的语音点歌，并清空尚未执行的旧口令。同一批的调音量不会覆盖暂停。回归见 `internal/home/voice_test.go` 和 `internal/home/interaction_test.go`。
+
+单台音箱首次报告暂停时冻结进度，再次确认后保留队列。调音量、预约和切换模式可能让小爱暂时打断音乐。只在同一次播放中、指令附近短暂等待音箱自己恢复，必要时从原曲的 MP3 帧续播一次。网页暂停、停止、换曲、切到其他音源和状态不明都会阻止自动恢复。全屋播放仍采用发送端时钟。回归见 `internal/player/interaction_test.go` 和 `internal/media/interaction_test.go`。
+
+米家属性仅对已同步的 [QH2P](https://miot-spec.org/miot-spec-v2/instance?type=urn:miot-spec-v2:device:speaker:0000A015:xiaomi-qh2p:1) 和 [OH2P](https://home.miot-spec.com/spec/xiaomi.wifispeaker.oh2p) 启用。播放状态（3/1）要先在本次音频上报告过播放，才能用后来的暂停覆盖滞后的播放器状态。立即点歌只临时操作扬声器静音（2/2）。私有目录的 `quiet-*.json` 只保存操作时间，文件名按账号和设备做摘要。服务重启时仅检查最近 15 分钟内未完成的恢复，避免改变用户后来的静音选择。回归见 `internal/xiaomi/panel_test.go`。
 
 15 秒纠错窗口从临时点歌确认播放起算，以再次发出请求的时间判定。小爱会扣除已知轮询延迟。短期记录只保存在内存中，预约、跳转和恢复播放不会重新开启窗口。替换成功后才更新最近播放。重启后保留清单，结束纠错窗口。回归见 `internal/player/requests_test.go`、`tests/local-queue.test.mjs` 和 `tests/smoke.mjs`。
 
