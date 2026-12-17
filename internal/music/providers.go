@@ -48,6 +48,7 @@ func (e *NoFullTrack) Error() string {
 func (*NoFullTrack) Unwrap() error { return online.ErrNoAudio }
 
 var ErrProvider = errors.New("音乐平台不可用，请检查家庭设置")
+var ErrBinding = errors.New("点歌时的音乐账号已断开或更换，请重新点歌")
 var ErrID = errors.New("歌曲或歌单编号无效")
 var qualified = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,23}$`)
 var native = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,96}$`)
@@ -93,6 +94,7 @@ func (a Household) Resolve(ctx context.Context, song Song) (string, error) {
 
 type Services struct {
 	providers []Provider // immutable after startup
+	member    func(string) *Services
 	mu        sync.Mutex
 	preferred string
 	ready     map[string]prepared
@@ -116,6 +118,21 @@ func NewServices(preferred string, ps ...Provider) *Services {
 		}
 	}
 	return s
+}
+
+// SetMemberResolver installs the household's identity directory at startup.
+// Each returned Services owns its providers, preferences and prepared URLs.
+func (s *Services) SetMemberResolver(f func(string) *Services) { s.member = f }
+
+func (s *Services) For(member string) *Services {
+	if s.member == nil {
+		return s
+	}
+	if personal := s.member(member); personal != nil {
+		return personal
+	}
+	// Never fall back to a household subscription for an unknown identity.
+	return NewServices("")
 }
 func (s *Services) Provider(id string) Provider {
 	for _, p := range s.providers {
@@ -195,6 +212,7 @@ func (s *Services) Browse(ctx context.Context, member, source, q string) (Collec
 	return selection{s, ""}.Browse(ctx, member, source, q)
 }
 func (s selection) Browse(ctx context.Context, member, source, q string) (Collection, error) {
+	s.Services = s.For(member)
 	id := s.requested
 	if source == "song" || source == "playlist" {
 		p, raw, err := SplitID(q)
@@ -225,11 +243,15 @@ func browse(ctx context.Context, p Provider, member, source, q string) (Collecti
 	if err != nil {
 		return Collection{}, err
 	}
+	if now := p.Account(); !now.Linked || now.Expired || now.LinkedMS != a.LinkedMS {
+		return Collection{}, ErrBinding
+	}
 	c.Songs = slices.Clone(c.Songs)
 	c.Lists = slices.Clone(c.Lists)
 	for i, item := range c.Songs {
 		c.Songs[i].ID = key(p.Name(), item.ID)
 		c.Songs[i].Source = p.Name()
+		c.Songs[i].LinkedMS = a.LinkedMS
 	}
 	for i, l := range c.Lists {
 		c.Lists[i].ID = key(p.Name(), l.ID)
@@ -249,6 +271,7 @@ func (s *Services) Lookup(ctx context.Context, member, title, artist string) (So
 // Web text requests keep an explicit platform pinned. The Xiaomi listener
 // uses VoiceSong to treat that platform as a preference for a recording.
 func (s selection) Lookup(ctx context.Context, member, title, artist string) (Song, error) {
+	s.Services = s.For(member)
 	ps := s.active()
 	if s.requested != "" {
 		p := s.Provider(s.requested)
@@ -302,7 +325,7 @@ func safeReason(err error) string {
 func (s *Services) prime(ctx context.Context, p Provider, song Song) error {
 	stamp := p.Account().LinkedMS
 	// A new request must not extend a ticket left by a previous booking.
-	raw, err := s.resolve(ctx, song, false)
+	raw, err := s.resolve(ctx, song, song.LinkedMS, false)
 	if err != nil {
 		return err
 	}
@@ -319,9 +342,16 @@ func (s *Services) prime(ctx context.Context, p Provider, song Song) error {
 	return nil
 }
 func (s *Services) Resolve(ctx context.Context, song Song) (string, error) {
-	return s.resolve(ctx, song, true)
+	return s.ResolveBound(ctx, song, 0)
 }
-func (s *Services) resolve(ctx context.Context, song Song, usePrepared bool) (string, error) {
+
+// ResolveBound checks the queue's saved login generation before consulting
+// preflight tickets. Older queues carry zero and still use their owner.
+func (s *Services) ResolveBound(ctx context.Context, song Song, linkedMS int64) (string, error) {
+	return s.resolve(ctx, song, linkedMS, true)
+}
+
+func (s *Services) resolve(ctx context.Context, song Song, linkedMS int64, usePrepared bool) (string, error) {
 	id, raw, err := SplitID(song.ID)
 	if err != nil || song.Source != "" && song.Source != id {
 		return "", ErrID
@@ -331,6 +361,9 @@ func (s *Services) resolve(ctx context.Context, song Song, usePrepared bool) (st
 		return "", ErrProvider
 	}
 	a := p.Account()
+	if linkedMS != 0 && (!a.Linked || a.Expired || a.LinkedMS != linkedMS) {
+		return "", ErrBinding
+	}
 	if !a.Linked || a.Expired {
 		return "", notConnected(p)
 	}
@@ -353,4 +386,24 @@ func (s *Services) resolve(ctx context.Context, song Song, usePrepared bool) (st
 		return "", notConnected(p)
 	}
 	return u, nil
+}
+
+// CheckBinding also guards playback paths which may reuse buffered audio.
+func CheckBinding(lib Library, owner, platform string, linkedMS int64) error {
+	services, ok := lib.(*Services)
+	if !ok || linkedMS == 0 {
+		return nil
+	}
+	services = services.For(owner)
+	if platform == "" {
+		platform = services.Default()
+	}
+	p := services.Provider(platform)
+	if p == nil {
+		return ErrBinding
+	}
+	if a := p.Account(); !a.Linked || a.Expired || a.LinkedMS != linkedMS {
+		return ErrBinding
+	}
+	return nil
 }

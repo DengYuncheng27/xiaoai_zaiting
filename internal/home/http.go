@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,6 +50,7 @@ func (a *App) Handler(site http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.music.126.net https://y.gtimg.cn https://p.qpic.cn https://qpic.y.qq.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
+		a.verificationPolicy(w)
 		if r.URL.Path == "/amll/viewer.html" {
 			// The standalone renderer only accepts local messages, never fetches
 			// audio, account data, stylesheets or scripts from third parties.
@@ -112,10 +114,20 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 	} else if u.ID == "" && !a.cfg.PairOnly && a.members.guestsAllowed() {
 		u = profile{ID: guestID, Name: "家庭"}
 	}
+	if !a.cfg.Demo && !a.cfg.PairOnly && u.ID != "" {
+		id := r.Header.Get(identityHeader)
+		if id != "" && a.identities.library(id).cloud == nil {
+			if route != "GET /api/state" {
+				return nil, 404, errors.New("音乐身份不存在，请重新选择")
+			}
+			id = homeID
+		}
+		u.listenerID = id
+	}
 	if route == "GET /api/state" {
 		return a.state(u), 200, nil
 	}
-	cookie := &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https:"), SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400}
+	cookie := &http.Cookie{Name: cookieName, Path: "/api/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https:"), SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400}
 	if route == "POST /api/session" && !a.cfg.Demo {
 		var k keys
 		if err := decode(r, &k); err != nil {
@@ -126,7 +138,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 			return nil, 400, err
 		}
 		cookie.Value = t
+		// Expire a pre-upgrade cookie at the wider path, if present.
 		http.SetCookie(w, cookie)
+		if token != "" {
+			clearLegacySession(w, cookie)
+		}
 		return a.state(a.members.who(t)), 200, nil
 	}
 	if u.ID == "" {
@@ -144,6 +160,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 	ok := object{"ok": true}
 	params := r.URL.Query()
 	switch route {
+	case "POST /api/profiles", "POST /api/profile", "POST /api/voice-profile":
+		return a.editProfile(r, u)
 	case "GET /api/group":
 		ids, err := a.available(ctx)
 		if err != nil {
@@ -158,7 +176,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if err := decode(r, &edit); err != nil {
 			return nil, 400, err
 		}
-		if err := a.changeGroup(ctx, u.ID, edit); err != nil {
+		if err := a.changeGroup(ctx, u.actor(), edit); err != nil {
 			return nil, 409, err
 		}
 		return a.state(u), 200, nil
@@ -174,9 +192,16 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 			if p == nil {
 				return nil, 400, player.ErrInvalid
 			}
-			return music.Collection{Name: "最近播放", Songs: p.Recent(u.ID)}, 200, nil
+			return music.Collection{Name: "最近播放", Songs: p.Recent(u.actor())}, 200, nil
 		}
-		c, err := music.Select(a.lib, params.Get("provider")).Browse(ctx, u.ID, source, q)
+		provider := params.Get("provider")
+		if raw := params.Get("linked_ms"); raw != "" && !a.cfg.Demo {
+			stamp, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || music.CheckBinding(a.lib, u.actor(), provider, stamp) != nil {
+				return nil, 409, errNewAccount
+			}
+		}
+		c, err := music.Select(a.lib, provider).Browse(ctx, u.actor(), source, q)
 		if err != nil {
 			return nil, 400, err
 		}
@@ -195,7 +220,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if p == nil {
 			return nil, 404, player.ErrInvalid
 		}
-		return object{"runs": p.Diagnostics(u.ID, u.Admin)}, 200, nil
+		return object{"runs": p.Diagnostics(u.actor(), u.Admin)}, 200, nil
 	case "GET /api/queue":
 		p := a.room(params.Get("room"))
 		if p == nil {
@@ -204,13 +229,20 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		s := p.Snapshot()
 		s.Queue.Base = nil // Rotation data is needed only by the room.
 		s.Queue.Promoted = nil
+		s.Queue.DailyLinkedMS = 0
 		if u.ID == guestID {
 			s.Queue.History = nil
-			s.Queue.Current.Owner = ""
-			for i := range s.Queue.Next {
-				s.Queue.Next[i].Owner = ""
-			}
-			if s.Queue.DailyFor != "" {
+		}
+		s.Queue.Current.Owner = u.displayOwner(s.Queue.Current.Owner)
+		for i := range s.Queue.Next {
+			s.Queue.Next[i].Owner = u.displayOwner(s.Queue.Next[i].Owner)
+		}
+		for i := range s.Queue.History {
+			s.Queue.History[i].Owner = u.displayOwner(s.Queue.History[i].Owner)
+		}
+		if s.Queue.DailyFor != "" {
+			s.Queue.DailyFor = u.displayOwner(s.Queue.DailyFor)
+			if s.Queue.DailyFor == "" {
 				s.Queue.DailyFor = guestID
 			}
 		}
@@ -230,7 +262,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if p == nil {
 			return nil, 404, errors.New("请选择音箱")
 		}
-		if err := a.action(ctx, cmd.Room, u.ID, cmd.Action); err != nil {
+		if err := a.action(ctx, cmd.Room, u.actor(), cmd.Action); err != nil {
 			return nil, 409, err
 		}
 		return a.state(u), 200, nil
@@ -245,15 +277,14 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		a.browsers.Revoke(u.ID, digest(token))
 		cookie.MaxAge = -1
 		http.SetCookie(w, cookie)
+		clearLegacySession(w, cookie)
 		return ok, 200, nil
 	}
-	// Music connections, including polling and cancelling a QR code, are
-	// household settings. Only the administrator can change them.
+	if strings.HasPrefix(r.URL.Path, "/api/music/") {
+		return a.musicSettings(w, r, u)
+	}
 	if !u.Admin {
 		return nil, 403, errors.New("仅家庭管理员可操作")
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/music/") {
-		return a.musicSettings(w, r)
 	}
 	switch route {
 	case "POST /api/guest-access":
@@ -310,7 +341,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if info.Outcome != xiaomi.SyncOK && info.Outcome != xiaomi.SyncEmpty {
 			return nil, 502, errors.New("同步失败，请检查小米账号状态或重新扫码")
 		}
-		return ok, 200, nil
+		return object{"ok": true, "count": info.Count}, 200, nil
 	case "POST /api/mi/unlink":
 		if err := a.mi.Unlink(); err != nil {
 			return nil, 500, errors.New("未能移除小米登录信息")
@@ -327,7 +358,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		if err := decode(r, &v); err != nil || v.Voice == nil || a.cfg.PairOnly {
 			return nil, 400, player.ErrInvalid
 		}
-		if *v.Voice && a.services.Default() == "" {
+		if *v.Voice && a.services.For(a.identities.voice()).Default() == "" {
 			return nil, 400, errors.New("请先在家庭设置里连接一个音乐平台")
 		}
 		a.mu.Lock()
@@ -341,4 +372,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		}
 	}
 	return nil, 404, errors.New("没有此功能")
+}
+
+func clearLegacySession(w http.ResponseWriter, c *http.Cookie) {
+	old := *c
+	old.Path = "/"
+	old.MaxAge = -1
+	old.Value = ""
+	http.SetCookie(w, &old)
 }

@@ -60,6 +60,7 @@ type castState struct {
 	Levels    map[string]int    `json:"levels"`
 	Frames    map[string]uint64 `json:"frames"`
 	Elapsed   int64             `json:"elapsed"`
+	Paused    bool              `json:"paused"`
 	Done      bool              `json:"done"`
 }
 type castRequest struct {
@@ -236,7 +237,7 @@ func MeanLevel(levels map[string]int) int {
 	return (total + n/2) / n
 }
 func (g *Group) Push(ctx context.Context, it player.Item, ms int64, _ bool) (player.Delivery, error) {
-	diagnostic.Start(ctx, "music", "准备全屋音频", music.PlatformLabel(it.Song.ID))
+	diagnostic.Start(ctx, "music", "准备局域网音频", music.PlatformLabel(it.Song.ID))
 	failed := player.Delivery{Volume: -1, SourceFailed: true}
 	raw, err := g.resolve(ctx, it)
 	if err != nil {
@@ -306,7 +307,7 @@ func (g *Group) Report(ctx context.Context) (player.Feedback, error) {
 	if len(g.Levels()) == 0 || s.Elapsed < 0 {
 		return player.Feedback{}, ErrConnect
 	}
-	return player.Feedback{Playing: !s.Done, Finished: s.Done, Position: g.offset + s.Elapsed, Volume: v}, nil
+	return player.Feedback{Playing: !s.Done && !s.Paused, Paused: s.Paused, Finished: s.Done, Position: g.offset + s.Elapsed, Volume: v}, nil
 }
 func (g *Group) Volume(ctx context.Context, v int) error { return g.MemberVolume(ctx, "", v) }
 func (g *Group) MemberVolume(ctx context.Context, id string, v int) error {

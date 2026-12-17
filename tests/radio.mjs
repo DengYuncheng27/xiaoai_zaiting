@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {pickDevice} from './device-picker.mjs'
 
 // A separate silent demo keeps the second controller and its reservations
 // entirely independent of the other transport tests.
@@ -19,7 +20,7 @@ export async function checkRadio(browser,origin,root){
   const action=kind=>p.locator('[data-radio-play='+kind+']:enabled')
   const output=async id=>{
    await p.locator('.utilities .room').click()
-   await p.locator('[data-choice="'+id+'"]').click()
+   await pickDevice(p,id)
    await p.locator('.room[data-output="'+id+'"]').waitFor()
   }
   const checkStation=async active=>{

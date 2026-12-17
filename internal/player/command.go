@@ -12,14 +12,43 @@ import (
 // never supplies the account, audio URL, song metadata, or speaker credentials.
 type Action struct {
 	voice    bool   // set only by the Xiaomi listener, never accepted from the web
+	heard    string // recognized music command, in memory only
 	Kind     string `json:"kind"`
 	Provider string `json:"provider,omitempty"`
 	Source   string `json:"source,omitempty"`
 	Query    string `json:"query,omitempty"`
 	Artist   string `json:"artist,omitempty"`
 	Value    int64  `json:"value,omitempty"`
+	LinkedMS int64  `json:"linked_ms,omitempty"` // reject a stale list after its owner re-links
 	Revision uint64 `json:"revision,omitempty"`
 	Picked   bool   `json:"picked,omitempty"`
+}
+
+// InterpretVoice is used only for fresh Xiaomi records. Keep the actual
+// wording (including fillers removed by Parse) out of the web action API.
+func InterpretVoice(phrase string) (Action, error) {
+	a, err := Interpret(phrase)
+	if err != nil {
+		return Action{}, err
+	}
+	a.heard = voiceText(phrase)
+	return a, nil
+}
+
+const hiddenVoice = "音乐指令（内容已隐藏）"
+
+func voiceText(phrase string) string {
+	text := strings.Join(strings.Fields(phrase), " ")
+	lower := strings.ToLower(text)
+	for _, sensitive := range []string{"://", "www.", "密码", "验证码", "密钥", "token=", "cookie="} {
+		if strings.Contains(lower, sensitive) {
+			return hiddenVoice
+		}
+	}
+	if r := []rune(text); len(r) > 120 {
+		text = string(r[:120]) + "…"
+	}
+	return text
 }
 
 var (

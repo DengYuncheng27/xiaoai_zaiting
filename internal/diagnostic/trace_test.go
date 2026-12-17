@@ -10,7 +10,7 @@ import (
 
 func TestHistoryVisibilityAndSnapshots(t *testing.T) {
 	var log Log
-	c := log.Begin(t.Context(), "private-owner", "小爱语音", "立即插播")
+	c := log.Begin(t.Context(), "private-owner", "文字点歌", "立即插播")
 	Song(c, "泡沫", "G.E.M.邓紫棋")
 	Start(c, "music", "查询", "")
 	before := log.List("private-owner", false)
@@ -45,6 +45,38 @@ func TestHistoryVisibilityAndSnapshots(t *testing.T) {
 	all := log.List("guest", false)
 	if len(all) != Keep || all[0].ID != Keep+3 || all[Keep-1].ID != 4 {
 		t.Fatal(all)
+	}
+}
+
+func TestVoiceShortcutMatchesSharedHistory(t *testing.T) {
+	var log Log
+	ctx := log.Begin(t.Context(), "owner", "小爱语音", "立即插播")
+	Heard(ctx, "播放七里香", 1250*time.Millisecond)
+	guest := log.List("guest", false)
+	pending := log.LatestVoice()
+	if len(guest) != 1 || pending == nil || guest[0].ID != pending.ID || guest[0].When != pending.When || pending.Heard != "播放七里香" || pending.State != "pending" {
+		t.Fatal(guest, pending)
+	}
+	Start(ctx, "send", "推送音频", "")
+	FailStep(ctx)
+	Start(ctx, "output", "小爱系统声音", "已恢复扬声器")
+	End(ctx, "无法连接")
+	web := log.Begin(t.Context(), "owner", "网页", "暂停")
+	Heard(web, "不该写入", 0)
+	End(web, "")
+	latest := log.LatestVoice()
+	guest = log.List("guest", false)
+	if len(guest) != 1 || guest[0].Steps[0].MS < 1250 || guest[0].MS < guest[0].Steps[0].MS {
+		t.Fatal("voice delivery time missing from replay", guest)
+	}
+	if latest == nil || latest.ID != pending.ID || latest.State != "error" || pending.State != "pending" || len(guest) != 1 || guest[0].Steps[1].State != "error" || guest[0].Steps[2].State != "ok" {
+		t.Fatal(guest, latest)
+	}
+	for range Keep - 1 {
+		End(log.Begin(t.Context(), "owner", "网页", "暂停"), "")
+	}
+	if log.LatestVoice() != nil || len(log.List("guest", false)) != 0 {
+		t.Fatal("voice summary outlived its trace")
 	}
 }
 

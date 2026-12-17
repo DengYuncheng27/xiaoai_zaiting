@@ -1,7 +1,17 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {time,clock,canSkip,voiceLabel,playbackText} from '../web/format.js'
+import {time,clock,canSkip,voiceLabel,playbackText,outputLabel,reconnectBluetooth} from '../web/format.js'
 const idle={current:{song:{duration:230000}},position:131000,next:0}
+test('the same speaker keeps distinct USB and Bluetooth routes when disconnected',()=>{
+ const d={name:'音箱',kind:'windows',bus:'bluetooth',online:false}
+ assert.equal(outputLabel(d),'Windows · 蓝牙已离线')
+ assert.equal(outputLabel({...d,bus:'usb'}),'Windows · USB 已离线')
+ assert.equal(outputLabel({...d,online:true}),'Windows · 蓝牙')
+ const room={output:'mac',bus:'bluetooth',computer:'书房电脑',offline:true}
+ assert.equal(voiceLabel(room),'书房电脑 · 蓝牙已离线')
+ assert.match(reconnectBluetooth(room),/书房电脑/)
+ assert.match(reconnectBluetooth(d),/Windows/)
+})
 test('speaker progress respects pause and duration',()=>{
  assert.equal(time(131000),'2:11')
  assert.equal(clock(idle,1000),131000)

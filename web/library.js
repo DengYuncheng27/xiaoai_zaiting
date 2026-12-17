@@ -3,12 +3,13 @@ import {artwork,spin} from './remote.js'
 import {icon} from './icons.js'
 import {time} from './format.js'
 import {modes,pickMode,setMode} from './modes.js'
+import {requester} from './avatars.js'
 
-export function row(s,i,queue=false){
+export function row(s,i,queue=false,profiles){
  const song=s.song||s
  const reason=queue&&s.reason?'<span class="mix-reason'+(s.fresh?' fresh':'')+'">'+esc(s.reason)+'</span>':''
  const btn=queue?'<button data-remove="'+i+'" title="移出队列" aria-label="移除 '+esc(song.title)+'">'+icon('close',19)+'</button>':'<button data-add="'+i+'" title="下一首播放" aria-label="下一首播放 '+esc(song.title)+'">'+icon('add',20)+'</button>'
- return '<div class="song-row" data-song="'+esc(song.id)+'"><button class="track" data-index="'+i+'" title="播放 '+esc(song.title)+'"><span class="mini">'+artwork(song)+'</span><span class="song-info"><b class="one-line">'+esc(song.title)+'</b><small class="one-line">'+reason+esc(song.artist)+'</small></span></button>'+'<time>'+time(song.duration)+'</time>'+btn+'</div>'
+ return '<div class="song-row" data-song="'+esc(song.id)+'"><button class="track" data-index="'+i+'" title="播放 '+esc(song.title)+'"><span class="mini">'+artwork(song)+'</span><span class="song-info"><b class="one-line">'+esc(song.title)+'</b><small class="one-line">'+reason+esc(song.artist)+'</small></span></button>'+requester(profiles?.find(p=>p.id===s.owner))+'<time>'+time(song.duration)+'</time>'+btn+'</div>'
 }
 export function listing(list,i){
  return '<button class="collection" data-list="'+i+'"><div class="mini">'+artwork(list)+'</div><div class="song-info"><b class="one-line">'+esc(list.liked?'我喜欢的音乐':list.name)+'</b><small>'+list.count+' 首</small></div>'+icon('right',18)+'</button>'
@@ -26,15 +27,15 @@ function target(room){
 }
 // Group adjacent rows in their actual playback order. Indexes still refer
 // to the full server snapshot, including when a group crosses a page.
-function upcoming(q,next,limit){
+function upcoming(q,next,limit,profiles){
  return next.slice(0,limit).map((item,i)=>{
   const first=!i||!!next[i-1].inserted!==!!item.inserted
-  if(!first)return row(item,i,true)
+  if(!first)return row(item,i,true,profiles)
   const title=item.inserted?'预约播放':(i||q.current.inserted?'继续播放':'接下来')
   const source=!item.inserted&&item.from?' · '+item.from:''
   let end=i+1
   while(end<next.length&&!!next[end].inserted===!!item.inserted)end++
-  return '<div class="subhead'+(item.inserted?' reserved':'')+'" role="heading" aria-level="3">'+icon(item.inserted?'add':'lists',16)+'<span class="one-line">'+esc(title+source)+'</span><small>'+(end-i)+' 首</small></div>'+row(item,i,true)
+  return '<div class="subhead'+(item.inserted?' reserved':'')+'" role="heading" aria-level="3">'+icon(item.inserted?'add':'lists',16)+'<span class="one-line">'+esc(title+source)+'</span><small>'+(end-i)+' 首</small></div>'+row(item,i,true,profiles)
  }).join('')
 }
 
@@ -79,7 +80,7 @@ function pullQueue(title,signal){
 }
 
 let watching
-export function queue(room,send){
+export function queue(room,send,profiles){
  const controller=new AbortController()
  panel('播放队列','<div id="queue-view"></div>',()=>{
   watching=null
@@ -113,13 +114,13 @@ export function queue(room,send){
    const then=q.finish?'播完本首后暂停，待播歌曲会保留':mode==='one'?'当前歌曲自动重复，按下一首可切歌':q.dailyFor?'点歌结束后，接着听每日推荐':mode==='loop'?'播到末尾后，从列表开头继续':mode==='shuffle'?'本轮播完会重新打乱顺序':(q.current.reason||next.some(it=>it.reason))?'随便听听 · 这一批播完会自动接着选歌':''
    const header='<div class="queue-header">'+target(room)+'<button id="queue-mode" aria-haspopup="menu" aria-expanded="false" data-mode="'+mode+'">'+icon(mode,18)+modes[mode]+icon('down',15)+'</button></div>'
    node.innerHTML=header+(q.current.song.id?
-    '<div class="now-row">'+artwork(q.current.song)+'<div class="song-info"><b class="one-line">'+esc(q.current.song.title)+'</b><small class="one-line">'+esc([q.current.song.artist,q.current.from,q.current.reason].filter(Boolean).join(' · '))+'</small></div>'+icon('equalizer')+'</div>'+
+    '<div class="now-row">'+artwork(q.current.song)+'<div class="song-info"><b class="one-line">'+esc(q.current.song.title)+'</b><small class="one-line">'+esc([q.current.song.artist,q.current.from,q.current.reason].filter(Boolean).join(' · '))+'</small></div>'+requester(profiles?.find(p=>p.id===q.current.owner))+icon('equalizer')+'</div>'+
     '<button class="end-mode" role="switch" aria-checked="'+q.finish+'"><span>播完这首就停</span><i></i></button>'+
     (then?'<div class="note queue-note">'+icon('note',18)+then+'</div>':'')+'<div id="up-next"></div>'+
     (then||next.length?'':'<p class="empty">已经是最后一首</p>'):'<p class="empty">队列还是空的，去点首喜欢的歌吧</p>')
    function show(){
     if(!q.current.song.id)return
-    $('#up-next',node).innerHTML=upcoming(q,next,limit)+(next.length>limit?'<button class="soft full" data-more>再看 80 首</button>':'')
+    $('#up-next',node).innerHTML=upcoming(q,next,limit,profiles)+(next.length>limit?'<button class="soft full" data-more>再看 80 首</button>':'')
    }
    show()
    const current=$('.now-row',node)

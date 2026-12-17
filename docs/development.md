@@ -30,6 +30,7 @@ go run . -mode demo
 | --- | --- |
 | 首页、播放按钮、选音箱与唱机 | `web/remote.js`、`web/player.css`、`web/turntable.css` |
 | 返回、面板、选项菜单和提示 | `web/layers.js`、`web/ui.js`、`web/choices.js`、`web/choices.css` |
+| 设备菜单、连接状态和个人常用 | `web/devices.js`、`web/device-menu.js`、`web/device-menu.css`、`tests/device-picker.mjs` |
 | 进度预览、拖动、音量与键盘跳转 | `web/seek.js`、`web/volume.js`、`web/app.js` |
 | 本机音频和队列 | `web/local.js`、`web/local-queue.js`、`internal/home/local.go`、`internal/media/browser.go` |
 | 设备配对、自动发现和延迟校准 | `web/outputs.js`、`internal/home/outputs.go`、`internal/output`、`cmd/zaiting-output`、`internal/media/mixed.go` |
@@ -64,17 +65,17 @@ go run . -mode demo
 
 单台音箱首次报告暂停时冻结进度，再次确认后保留队列。调音量、预约和切换模式可能让小爱暂时打断音乐。只在同一次播放中、指令附近短暂等待音箱自己恢复，必要时从原曲的 MP3 帧续播一次。网页暂停、停止、换曲、切到其他音源和状态不明都会阻止自动恢复。全屋播放仍采用发送端时钟。回归见 `internal/player/interaction_test.go` 和 `internal/media/interaction_test.go`。
 
-米家属性仅对已同步的 [QH2P](https://miot-spec.org/miot-spec-v2/instance?type=urn:miot-spec-v2:device:speaker:0000A015:xiaomi-qh2p:1) 和 [OH2P](https://home.miot-spec.com/spec/xiaomi.wifispeaker.oh2p) 启用。播放状态（3/1）要先在本次音频上报告过播放，才能用后来的暂停覆盖滞后的播放器状态。立即点歌只临时操作扬声器静音（2/2）。私有目录的 `quiet-*.json` 只保存操作时间，文件名按账号和设备做摘要。服务重启时仅检查最近 15 分钟内未完成的恢复，避免改变用户后来的静音选择。回归见 `internal/xiaomi/panel_test.go`。
+米家属性仅对已同步的 [QH2P](https://miot-spec.org/miot-spec-v2/instance?type=urn:miot-spec-v2:device:speaker:0000A015:xiaomi-qh2p:1) 和 [OH2P](https://home.miot-spec.com/spec/xiaomi.wifispeaker.oh2p) 启用。播放状态（3/1）要先在本次音频上报告过播放，才能用后来的暂停覆盖滞后的播放器状态。QH2P 的扬声器静音（2/2）在立即点歌时只读，用于诊断提醒。OH2P 仍可临时静音。私有目录的 `quiet-*.json` 只保存操作时间，文件名按账号和设备做摘要。服务重启时仅检查最近 15 分钟内未完成的恢复，避免改变用户后来的静音选择。回归见 `internal/xiaomi/panel_test.go`。
 
 15 秒纠错窗口从临时点歌确认播放起算，以再次发出请求的时间判定。小爱会扣除已知轮询延迟。短期记录只保存在内存中，预约、跳转和恢复播放不会重新开启窗口。替换成功后才更新最近播放。重启后保留清单，结束纠错窗口。回归见 `internal/player/requests_test.go`、`tests/local-queue.test.mjs` 和 `tests/smoke.mjs`。
 
-家庭管理员统一连接音乐服务。网页登录会话优先，小爱点歌在本地记到管理员名下。播放项的 `Owner` 决定最近播放和诊断归属。曲库查询、音箱和本机取流都经过 `music.Services`。平台登录独立，队列保留每首歌的来源。客户端不提交音乐地址，临时流地址不进入队列文件。
+家庭登录决定访问与管理权限。网页用 `X-Zaiting-Profile` 选择服务器已登记的音乐身份，旧客户端未指定时继续用家庭连接。每个新增身份单独持有网易云客户端、播放授权缓存和收藏状态。小爱使用独立保存的语音默认身份。播放项的 `Owner` 决定最近播放和个人网页诊断归属。共享设备的语音、自动续播和音箱状态诊断对所有获准使用的人可见。只将识别为音乐操作的小爱指令放入内存诊断，网页请求不能伪造语音来源。曲库查询、音箱和本机取流都经过 `music.Services`。平台登录独立，队列保留每首歌的来源。客户端不提交音乐地址，临时流地址不进入队列文件。
 
 管理员调用 `POST /api/guest-access` 提交布尔值 `enabled`。开关随成员文件原子保存，缺省关闭。只有完成初始化且开放播放的家庭才能免登录。访客使用保留的 `guest` 身份，不写入成员或登录列表。浏览器用单独的 HttpOnly Cookie 隔离本机临时音频。关闭时撤销访客音频地址，仍在准备的音频在发布前复查权限。用 `go test ./internal/home -run TestGuestAccess` 和 `tests/smoke.mjs` 中的双浏览器用例验证。
 
 升级沿用 `cloud-<管理员 ID>.json`，忽略其他成员的旧文件。打开音箱配置时忽略旧 `default` 字段，下次保存或同步音箱会移除它。`POST /api/speaker` 只接受 `id` 和显式的布尔值 `voice`。更换或断开一个音乐平台，只会注销这个平台的本机临时地址。退出某个网页会话只注销该会话的地址。
 
-本机是标签页内独立的 HTMLAudioElement，调用 `/api/local/interpret` 和 `/api/local/prepare`。临时音频流绑定成员和登录会话，支持 HEAD 和单段 Range。服务器最多保留 6 份浏览器音频，每个标签页换歌会替换上一次的缓冲，闲置 20 分钟释放。服务端只接受曲目 ID。网页刷新按成员和网易云连接时间恢复队列，不持久化播放地址。浏览器的自动播放和后台播放限制仍然生效。
+本机是标签页内独立的 HTMLAudioElement，调用 `/api/local/interpret` 和 `/api/local/prepare`。临时音频流绑定成员和登录会话，支持 HEAD 和单段 Range。服务器最多保留 6 份浏览器音频，每个标签页换歌会替换上一次的缓冲，闲置 20 分钟释放。服务端只接受曲目 ID。网页刷新按标签页恢复队列，每首歌保留点播身份和账号绑定时间，不持久化播放地址。浏览器的自动播放和后台播放限制仍然生效。
 
 ## 逐字歌词的构建与验证
 

@@ -79,10 +79,10 @@ func TestVoiceSecondEditionAndCandidateBudget(t *testing.T) {
 	track := Sample(1)
 	dupe := track
 	dupe.ID = "12"
-	bad := track
-	bad.Title += " (Live)"
-	bad.ID = "14"
-	ne := voiceSource(NetEase, track, track, bad, dupe)
+	live := track
+	live.Title += " (Live)"
+	live.ID = "14"
+	ne := voiceSource(NetEase, track, track, live, dupe)
 	ne.deny[track.ID] = online.ErrTrial
 	s := NewServices("", ne)
 	got, err := s.VoiceSong(t.Context(), "", "", Song{Title: track.Title})
@@ -97,9 +97,84 @@ func TestVoiceSecondEditionAndCandidateBudget(t *testing.T) {
 		ne.deny[id] = online.ErrNoAudio
 	}
 	ne.deny["12"] = online.ErrRestricted
+	ne.deny["14"] = online.ErrTrial
 	_, err = s.VoiceSong(t.Context(), "", "", Song{Title: "成都"})
-	if !errors.Is(err, ErrUnclaimed) || len(ne.tried) != voiceCandidates {
+	if !errors.Is(err, ErrUnclaimed) || !slices.Equal(ne.tried, []string{"2", "12", "15", "14"}) {
 		t.Fatal("unbounded retries", ne.tried, err)
+	}
+}
+
+func TestVoicePrefersOtherStudioBeforeLive(t *testing.T) {
+	studio := Song{ID: "1", Title: "好想爱这个世界啊", Artist: "华晨宇", DurationMS: 258834}
+	live := Song{ID: "2", Title: studio.Title + " (Live)", Artist: studio.Artist, DurationMS: 262700}
+	other := studio
+	other.ID = "full"
+	ne, qq := voiceSource(NetEase, studio), voiceSource("qq", other)
+	ne.deny["1"] = online.ErrRestricted
+	ne.page = map[string][]Song{"好想爱这个世界啊 华晨宇 Live": {live}}
+	all := NewServices(NetEase, ne, qq)
+	// The last syllable was treated as a speech filler.
+	want := Song{Title: "好想爱这个世界", Artist: "华晨宇"}
+	got, err := all.VoiceSong(t.Context(), "", "", want)
+	if err != nil || got.ID != "qq:full" || len(ne.searches) != 1 || !slices.Equal(ne.tried, []string{"1"}) {
+		t.Fatal("skipped the other original", got, err, ne.searches, ne.tried)
+	}
+	ne.tried, ne.searches = nil, nil
+	qq.deny["full"] = online.ErrTrial
+	var log diagnostic.Log
+	ctx := log.Begin(t.Context(), "", "小爱语音", "点歌")
+	got, err = all.VoiceSong(ctx, "", "", want)
+	if err != nil || got.ID != "2" || got.Source != NetEase || !slices.Equal(ne.tried, []string{"1", "2"}) || len(ne.searches) != 2 {
+		t.Fatal("lost the performance under the complete title", got, err, ne.searches, ne.tried)
+	}
+	run := log.List("", false)[0]
+	if run.Title != live.Title || run.Steps[len(run.Steps)-1].Label != "确认现场版整曲权限" {
+		t.Fatal(run)
+	}
+}
+
+func TestVoiceLiveKeepsTitleAndCredits(t *testing.T) {
+	want := Song{Title: "泡沫", Artist: "邓紫棋"}
+	live := Song{ID: "21", Title: "泡沫（Live版）", Artist: "G.E.M.邓紫棋"}
+	ne := voiceSource(NetEase,
+		Song{ID: "1", Title: "泡沫 (Live)", Artist: "另一位歌手"},
+		Song{ID: "2", Title: "泡沫 (Live)", Artist: "邓紫棋/另一位歌手"},
+		Song{ID: "3", Title: "泡沫 (Live)", Artist: "邓紫棋", Album: "现场伴奏"},
+		Song{ID: "4", Title: "泡沫 (Live)", Artist: "邓紫棋", Album: "翻唱精选"},
+		Song{ID: "5", Title: "泡沫 (DJ Live)", Artist: "邓紫棋"},
+		Song{ID: "6", Title: "泡沫 (加速版) (Live)", Artist: "邓紫棋"},
+		Song{ID: "7", Title: "泡沫啊 (Live)", Artist: "邓紫棋"},
+		live, live, Song{ID: "22", Title: "泡沫 - 现场版", Artist: "邓紫棋"},
+		Song{ID: "23", Title: "泡沫 (LIVE)", Artist: "邓紫棋"})
+	ne.deny["21"] = online.ErrTrial
+	all := NewServices("", ne)
+	got, err := all.VoiceSong(t.Context(), "", "", want)
+	if err != nil || got.ID != "22" || !slices.Equal(ne.tried, []string{"21", "22"}) {
+		t.Fatal("wrong performance or lost first page", got, err, ne.tried)
+	}
+	ne.tried = nil
+	ne.deny["22"] = online.ErrRestricted
+	if _, err = all.VoiceSong(t.Context(), "", "", want); !errors.Is(err, ErrUnclaimed) || !slices.Equal(ne.tried, []string{"21", "22"}) {
+		t.Fatal("live search was not bounded", ne.tried, err)
+	}
+}
+
+func TestVoiceNoLiveSubstitutionForPinnedOrAmbiguousRequests(t *testing.T) {
+	live := Song{ID: "21", Title: "泡沫 (Live)", Artist: "邓紫棋"}
+	ne := voiceSource(NetEase, live)
+	all := NewServices("", ne)
+	for _, want := range []Song{
+		{ID: "12", Title: "泡沫", Artist: "邓紫棋"},
+		{Title: "泡沫"},
+		{Title: "泡沫原版", Artist: "邓紫棋"},
+		{Title: "泡沫伴奏", Artist: "邓紫棋"},
+	} {
+		if _, err := all.VoiceSong(t.Context(), "", "", want); !errors.Is(err, ErrUnclaimed) || len(ne.tried) != 0 {
+			t.Fatal(want, err, ne.tried)
+		}
+	}
+	if _, err := all.Lookup(t.Context(), "", "泡沫", "邓紫棋"); !errors.Is(err, ErrNoMatch) {
+		t.Fatal("web lookup changed versions", err)
 	}
 }
 

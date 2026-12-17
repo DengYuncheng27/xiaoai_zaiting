@@ -29,16 +29,29 @@ export function toast(msg,{glyph}={}) {
   }
   toastTimer = setTimeout(() => { notice.hidden = true }, glyph?1700:4200)
 }
-export async function api(path,body,signal) {
-  const opts = {signal:signal||AbortSignal.timeout(42000)}
-  if (body!==undefined) Object.assign(opts,{method:'POST',headers:{'X-Zaiting':'1','Content-Type':'application/json'},body:JSON.stringify(body)})
+// The profile is a music preference. Household permissions stay in the
+// HttpOnly login cookie. Each tab pins its choice until the user changes it.
+let profile='home'
+try{profile=localStorage.getItem('zaiting:profile')||profile}catch{}
+export const selectedProfile=()=>profile
+export function rememberProfile(id){
+  profile=id
+  try{localStorage.setItem('zaiting:profile',id)}catch{}
+}
+export async function api(path,body,signal,owner=profile) {
+  const headers={'X-Zaiting-Profile':owner}
+  const opts = {signal:signal||AbortSignal.timeout(42000),headers}
+  if (body!==undefined) {
+    Object.assign(headers,{'X-Zaiting':'1','Content-Type':'application/json'})
+    Object.assign(opts,{method:'POST',body:JSON.stringify(body)})
+  }
   let r
   try { r = await fetch('/api/'+path,opts) }
   catch (e) {
     if (e.name==='AbortError') throw e
     throw new Error('连接中断了，请检查家庭网络')
   }
-  if (r.status===401) { location.reload(); throw new Error('请重新登录') }
+  if (r.status===401&&path!=='session') { location.reload(); throw new Error('请重新登录') }
   if(r.ok && /^(image\/|application\/zip)/.test(r.headers.get('Content-Type'))) return r.blob()
   const data = await r.json()
   if (!r.ok) throw Object.assign(new Error(data.error||'操作没有完成'),{status:r.status,steps:data.steps})

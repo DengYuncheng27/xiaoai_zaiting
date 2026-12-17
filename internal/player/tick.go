@@ -77,8 +77,24 @@ func (r *Room) Tick(ctx context.Context) {
 			r.endSince = time.Time{}
 			r.tailAt = time.Time{}
 		}
+		r.mu.Lock()
+		if r.urgent {
+			r.mu.Unlock()
+			return
+		}
+		poll, cancel := context.WithCancel(ctx)
+		r.pollCancel = cancel
+		r.mu.Unlock()
+		report, err := r.device.Report(poll)
+		r.mu.Lock()
+		r.pollCancel = nil
+		r.mu.Unlock()
+		interrupted := poll.Err() != nil
+		cancel()
+		if interrupted {
+			return
+		}
 		r.lastReport = now
-		report, err := r.device.Report(ctx)
 		if err != nil || ctx.Err() != nil {
 			r.endSince = time.Time{}
 			r.tailAt = time.Time{}

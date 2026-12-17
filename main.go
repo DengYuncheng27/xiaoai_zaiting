@@ -118,9 +118,18 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if !cfg.Demo {
+		if err := app.StartVerification(ctx, *address); err != nil {
+			log.Print("网易云安全验证页未启用，其他功能仍可使用。请检查内网监听地址和验证端口")
+		}
+	}
 	if !cfg.Demo && !cfg.PairOnly {
 		hub := &media.Hub{Origin: cfg.Origin}
-		if err := app.Attach(func(id, model string) player.Device { return media.New(app.Xiaomi(), hub, app.Resolve, id, model) }, hub); err != nil {
+		if err := app.Attach(func(id, model string) player.Device {
+			s := media.New(app.Xiaomi(), hub, app.Resolve, id, model)
+			s.Binding = app.MusicBinding
+			return s
+		}, hub); err != nil {
 			log.Fatal(err)
 		}
 	}

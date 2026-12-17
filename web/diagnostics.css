@@ -1,3 +1,21 @@
+.page:has(#recent-voice:not([hidden])){--voice-height:38px}
+#recent-voice{position:absolute;bottom:4px;left:50%;translate:-50% 0;display:flex;align-items:center;gap:8px;min-height:36px;
+ max-width:min(100%,640px);padding:5px 11px 5px 14px;border-radius:22px;background:#fffdfaab;box-shadow:0 0 0 1px #67371316;
+ color:var(--muted);font-size:13px;white-space:nowrap}
+#recent-voice:hover{background:var(--card);box-shadow:0 0 0 1px #67371329}
+#recent-voice svg,#recent-voice strong,#recent-voice span,#recent-voice time{flex:none}
+#recent-voice span{max-width:8em}
+#recent-voice svg:first-child,#trace-heard svg{color:var(--accent)}
+#recent-voice bdi{color:var(--ink);font-weight:550;min-width:0}
+#recent-voice time{font-variant-numeric:tabular-nums;font-size:12px;margin-left:4px}
+#recent-voice strong{color:var(--green);font-size:12px;font-weight:600}
+#recent-voice[data-state=error] strong{color:#b33824}
+#recent-voice[data-state=pass] strong{color:#97500e}
+#recent-voice[data-state=pending] strong{color:#455aa4}
+#trace-heard{display:flex;align-items:baseline;gap:7px;font-size:14px;line-height:1.6;padding-bottom:11px;margin-bottom:11px;border-bottom:1px solid #25221912}
+#trace-heard svg{align-self:flex-start;flex:none;margin-top:2px}
+#trace-heard span{white-space:nowrap;color:var(--muted);font-size:13px}
+#trace-heard bdi{overflow-wrap:anywhere;font-weight:550}
 .diagnosis{width:654px;max-width:calc(100% - 30px)}
 .diagnosis .inside{scrollbar-width:thin;overflow-x:hidden}
 #trace-empty{padding:38px 22px;margin-top:18px;border-radius:18px;color:#68655f;background:var(--paper);line-height:1.8}
@@ -39,7 +57,9 @@
 .replay-bar input::-webkit-slider-thumb{width:11px;height:11px}
 #replay{gap:7px;white-space:nowrap;min-height:35px;font-weight:550;flex-shrink:0;padding:0 6px}
 .replay-bar time{font-size:12px;min-width:49px;white-space:nowrap;text-align:right}
-#run-issue{color:#a53120;background:var(--peach);border-radius:13px;padding:10px 14px;margin-top:12px;overflow-wrap:anywhere}
+#run-issue{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;font-size:14px;font-weight:550;line-height:1.55;
+ color:var(--signal);background:var(--tint);border-radius:13px;padding:10px 14px;margin-top:12px;overflow-wrap:anywhere;text-align:left}
+#run-issue svg{flex:none}
 #trace-steps{margin:16px 0 0;padding:0;list-style:none}
 .trace-step{display:grid;grid-template-columns:58px 16px minmax(0,1fr) 17% 66px;gap:10px;position:relative;align-items:baseline;padding:7px 5px;border-radius:10px}
 .trace-step.highlight{background:#f6f4f0}
@@ -57,8 +77,11 @@
 .event-bar i{display:block;background:var(--signal);opacity:.68;min-width:2px;height:100%;border-radius:inherit}
 .trace-foot{margin-top:14px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;line-height:1.6;color:var(--muted)}
 @media(max-width:600px){
+ #recent-voice{gap:5px;font-size:12px;min-height:38px;padding-inline:10px 7px;bottom:6px}
+ #recent-voice time{display:none}
+ #recent-voice span{max-width:5em}
  .diagnosis{width:100%;max-width:100%}
- .trace-targets button{padding-inline:11px;min-width:0;flex-shrink:1;gap:4px}
+ .trace-targets button{padding-inline:11px;min-width:0;gap:4px}
  .trace-targets svg{display:none}
  #follow{padding-inline:3px}
  .flow-box{padding:13px 12px 8px}

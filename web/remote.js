@@ -2,8 +2,11 @@ import {$,app,brand,esc} from './ui.js'
 import {primary,attribution} from './platforms.js'
 import {modePicker,syncMode} from './modes.js'
 import {searchBar} from './search.js'
+import {atTime,states} from './flow.js'
 import {icon,outputIcon} from './icons.js'
-import {time,playbackText,voiceLabel,canSkip} from './format.js'
+import {time,playbackText,canSkip} from './format.js'
+import {connectionHelp,deviceHint,deviceState} from './devices.js'
+import {avatar,playingOwner,requester} from './avatars.js'
 
 export const artwork=s=>'<img src="'+esc(s.cover||'/art/3.svg')+'" alt="" width="512" height="512" decoding="async" loading="lazy">'
 export const spin='<span class="spin" aria-label="处理中"></span>'
@@ -30,7 +33,10 @@ export function shell(){
   control('player','播放器',icon('disc',19)+'播放器')+control('library','音乐库',icon('lists',20)+'音乐库')+'</nav>'+searchBar()+
   '<div class="utilities"><button class="search" data-do="search" type="button" aria-label="搜索与点歌" aria-controls="keyword" aria-expanded="false">'+icon('search',20)+'</button>'+
   '<button class="room" data-do="devices" aria-haspopup="menu" aria-expanded="false"></button>'+
-  control('settings','家庭设置',icon('settings',20),'account')+'</div></header>'+
+  '<button class="profile-trigger" type="button" data-do="profiles" aria-haspopup="dialog" hidden></button>'+
+  control('settings','家庭设置',icon('settings',20),'account')+'</div>'+
+  '<button id="recent-voice" data-do="voice-trace" aria-haspopup="dialog" hidden>'+icon('speech',17)+
+   '<span class="one-line"></span><bdi class="one-line"></bdi><time></time><strong></strong>'+icon('right',14)+'</button></header>'+
   '<section id="hero" aria-label="播放器"></section>'+
   '<section id="library" aria-label="音乐库" hidden><div class="shelf"></div>'+
   '<button id="library-problem" data-do="diagnostics" hidden></button>'+
@@ -71,20 +77,52 @@ function setIfChanged(node,html){
 }
 const btn=(id,root=app)=>$('[data-do="'+id+'"]',root)
 function setLabel(el,label){el.title=label;el.setAttribute('aria-label',label)}
+function recentVoice(rooms,selected){
+ const button=$('#recent-voice')
+ let source
+ for(const room of rooms){
+  if(room.latestVoice&&(!source||room.latestVoice.when>source.latestVoice.when))source=room
+ }
+ button.hidden=!source
+ if(!source)return
+ const {heard,state,when,id}=source.latestVoice
+ const label=source.id===selected.id?'小爱听到':source.name
+ if(button.dataset.target===source.id&&+button.dataset.when===when&&button.dataset.state===state&&$('span',button).textContent===label)return
+ const clock=atTime(when)
+ button.dataset.target=source.id
+ button.dataset.run=id
+ button.dataset.when=when
+ button.dataset.state=state
+ $('span',button).textContent=label
+ $('bdi',button).textContent=heard
+ $('strong',button).textContent=states[state]
+ $('time',button).textContent=clock
+ setLabel(button,['查看语音诊断',source.name,clock,heard,states[state]].join(' · '))
+}
 export function render(s,room,busy,online) {
+ recentVoice(s.rooms,room)
  const p=room.player,song=p.current.song
  const hero=$('#hero')
  const connected=!!primary(s)
- const device=icon(outputIcon(room),17)+'<bdi class="one-line">'+esc(room.name)+'</bdi>'+icon('down',14)
+ const statusCode=deviceState(room,online)
+ const glyph=statusCode==='playing'?'equalizer':statusCode==='offline'?'offline':outputIcon(room)
+ const owner=statusCode==='playing'?playingOwner(room,s):null
+ const device=icon(glyph,17)+'<bdi class="one-line">'+esc(room.name)+'</bdi>'+requester(owner)+icon('down',14)
  const button=$('.utilities .room')
  setIfChanged(button,device)
  button.dataset.output=room.id
- button.classList.toggle('ready',!!room.output?!room.offline:!room.local&&room.listening==='ready')
- setLabel(button,'切换播放设备 · '+room.name+' · '+voiceLabel(room,s.demo))
+ button.dataset.status=statusCode
+ setLabel(button,'切换播放设备 · '+room.name+' · '+deviceHint(room,s.demo,online)+(owner?' · '+owner.name+'点播':''))
+ const profile=$('.profile-trigger')
+ profile.hidden=!s.profile
+ if(s.profile){
+  setLabel(profile,'切换身份 · '+s.profile.name)
+  setIfChanged(profile,avatar(s.profile.avatar)+'<bdi class="one-line">'+esc(s.profile.name)+'</bdi>')
+ }
  setLabel($('.account'),'家庭设置 · '+s.user.name)
  const dock=$('#dock')
  dock.classList.toggle('idle',!song.id)
- dock.classList.toggle('running',!!p.playing&&!p.buffering)
+ dock.classList.toggle('running',statusCode==='playing')
  setIfChanged($('.mini-now',dock),song.id?
   '<span class="mini">'+artwork(song)+'</span><span class="song-info"><b class="one-line">'+esc(song.title)+'</b><small class="one-line">'+esc(song.artist)+'</small></span>':
   '<span class="empty-disc">'+icon('disc',23)+'</span><span class="song-info"><b>还没播放</b><small class="one-line">'+esc(room.name)+'</small></span>')
@@ -107,17 +145,18 @@ export function render(s,room,busy,online) {
  $('h1',hero).dataset.long=(song.title||'').length>16?'yes':'no'
  const waiting=busy||p.busy
  const updating=['volume','mode','finish','remove','enqueue'].includes(waiting)
- const state=room.offline?'设备已离线':online?playbackText(p,updating?'':waiting):'连接中断'
- hero.classList.toggle('playing',!!p.playing&&!p.buffering&&(online||room.local))
+ const disconnected=room.bus==='bluetooth'?'蓝牙已离线':'设备已离线'
+ const state=room.offline?disconnected:online?playbackText(p,updating?'':waiting):'连接中断'
+ hero.classList.toggle('playing',statusCode==='playing')
  const status=$('#status')
  if(status.textContent!==state)status.textContent=state
- if(!song.id)$('#empty-hint').textContent=!connected?(s.user.admin?'先连接一个音乐平台。':'等待管理员连接音乐平台。'):room.local?'按下播放，在这台设备随便听听。':'按下播放，从熟悉的歌开始。'
+ if(!song.id)$('#empty-hint').textContent=!connected?(s.profile?'点头像切换身份，或扫码连接音乐账号。':'先连接一个音乐平台。'):room.local?'按下播放，在这台设备随便听听。':'按下播放，从熟悉的歌开始。'
  $('#progress').dataset.approx=p.estimated?'yes':'no'
- if(room.offline&&!song.id)$('#empty-hint').textContent='请确认电脑已登录，音响已接好。'
+ if(room.offline&&!song.id)$('#empty-hint').textContent=connectionHelp(room)
  $('#elapsed').title=p.estimated&&!room.output&&!room.members?'按音箱的取流时间估算，实际进度可能有几秒偏差':''
  $('#progress').disabled=!!room.offline||!song.id||!song.duration||!!waiting||(!online&&!room.local)
  const unavailable=!online||!!waiting||!!room.offline
- const toggle=p.playing?'暂停':!song.id?(connected?'随便听听':s.user.admin?'连接音乐平台':'查看家庭音乐服务'):p.ended?'重新播放':'播放'
+ const toggle=p.playing?'暂停':!song.id?(connected?'随便听听':s.profile?'选择身份或连接音乐账号':'连接音乐平台'):p.ended?'重新播放':'播放'
  for(const controls of [hero,dock]){
   const knob=btn('volume',controls),vol=p.volume
   setIfChanged(knob,icon(vol===0?'mute':'volume',20))

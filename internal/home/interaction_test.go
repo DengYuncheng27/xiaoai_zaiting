@@ -22,6 +22,8 @@ func TestVolumeInConversation(t *testing.T) {
 	}{
 		{[]string{"小爱同学，音量调到四十"}, "volume"},
 		{[]string{"帮我把声音调小一点"}, "volume"},
+		{[]string{"声音放小一点点"}, "volume"},
+		{[]string{"减小点音量"}, "volume"},
 		{[]string{"音量调到30", "先暂停"}, "pause"},
 		{[]string{"暂停音乐", "再大点声"}, "pause"},
 		{[]string{"调高音量", "调低音量", "停止播放音乐"}, "stop"},
@@ -152,7 +154,7 @@ func (d *voiceOutput) Report(context.Context) (player.Feedback, error) {
 }
 
 func TestSpeechFromRecordToSpeaker(t *testing.T) {
-	for _, scenario := range []string{"volume", "pause during handoff", "late success", "group"} {
+	for _, scenario := range []string{"volume", "wake before volume", "pause during handoff", "late success", "group"} {
 		t.Run(scenario, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d, output := speaker{ID: "listener", Voice: true}, &voiceOutput{}
@@ -200,6 +202,23 @@ func TestSpeechFromRecordToSpeaker(t *testing.T) {
 				}
 				output.calls = nil
 				time.Sleep(10 * time.Second)
+				if scenario == "wake before volume" {
+					output.feedback = player.Feedback{Padded: true, Position: -1, Volume: 33}
+					r.Tick(t.Context())
+					frozen := r.Status().Position
+					time.Sleep(1620 * time.Millisecond)
+					speak("声音放小一点点")
+					output.feedback.Volume = 23
+					for range 5 {
+						time.Sleep(600 * time.Millisecond)
+						r.Tick(t.Context())
+					}
+					if !slices.Equal(output.calls, []string{"push"}) || !r.Status().Playing ||
+						r.Status().Current != before.Current || r.Status().Position < frozen {
+						t.Fatal(output.calls, r.Status())
+					}
+					return
+				}
 				if scenario == "volume" {
 					output.feedback = player.Feedback{Paused: true, Position: 9876, Volume: 33}
 					speak("小爱，音量调到三十三")

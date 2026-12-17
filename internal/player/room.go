@@ -73,6 +73,8 @@ type Room struct {
 	// Only op may perform I/O or mutate playback. mu never spans network I/O,
 	// so status and other rooms stay available during a slow hand-off.
 	commands      sync.Mutex
+	pollCancel    context.CancelFunc // guarded by mu, only cancels a background status read
+	urgent        bool
 	op            sync.Mutex
 	recent        []Item
 	mu            sync.RWMutex
@@ -85,6 +87,7 @@ type Room struct {
 	tailAt        time.Time // one extra status check just inside a known silent tail
 	missed        int
 	quietAt       time.Time // first silent report freezes the clock while a second report is pending
+	quietVolume   int       // last playing volume before that interruption
 	startedAt     time.Time // last confirmed delivery, independent of volume/mode edits
 	replyAt       time.Time // a recent, non-transport voice command during this delivery
 	// Only the most recently confirmed direct request may be corrected.
@@ -296,9 +299,24 @@ func (r *Room) perform(ctx context.Context, member string, a Action, source *Roo
 		return ErrBusy
 	}
 	defer r.commands.Unlock()
-	// A short status poll should never reject a human command.
+	// Give transport buttons priority over a slow cloud poll. Never
+	// cancel a handoff, another command, or a final ownership check.
+	priority := a.Kind == "pause" || a.Kind == "stop" || a.Kind == "resume"
+	if priority {
+		r.mu.Lock()
+		r.urgent = true
+		if r.pollCancel != nil {
+			r.pollCancel()
+		}
+		r.mu.Unlock()
+	}
 	r.op.Lock()
 	defer r.op.Unlock()
+	if priority {
+		r.mu.Lock()
+		r.urgent = false
+		r.mu.Unlock()
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -321,7 +339,7 @@ func (r *Room) perform(ctx context.Context, member string, a Action, source *Roo
 		r.complete(err)
 	}()
 	if source != nil {
-		diagnostic.Note(ctx, "从小米识别到收到指令约 "+time.Duration(max(lag, 0)*int64(time.Millisecond)).String())
+		traceVoice(ctx, a, lag)
 	}
 	if a.Kind == "speak" {
 		diagnostic.Start(ctx, "input", "解析点歌指令", "")
@@ -333,7 +351,7 @@ func (r *Room) perform(ctx context.Context, member string, a Action, source *Roo
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if a.voice && (a.Kind == "mode" || a.Kind == "finish" || a.Kind == "enqueue") {
-		r.expectReply(at)
+		r.expectReply(at, replyLead)
 	}
 	if a.voice && r.takesPlayback(a) {
 		if speaker, ok := source.device.(interface {
@@ -341,7 +359,12 @@ func (r *Room) perform(ctx context.Context, member string, a Action, source *Roo
 		}); ok {
 			var release func()
 			ctx, release = speaker.BeginVoice(ctx)
-			defer release()
+			defer func() {
+				if err != nil && !errors.Is(err, music.ErrUnclaimed) && !errors.Is(context.Cause(ctx), ErrVoiceStopped) {
+					diagnostic.FailStep(ctx)
+				}
+				release()
+			}()
 		}
 	}
 	return r.apply(ctx, member, a, at)
@@ -405,6 +428,9 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		if e != nil {
 			return e
 		}
+		if a.LinkedMS != 0 && c.Songs[index].LinkedMS != a.LinkedMS {
+			return music.ErrBinding
+		}
 		if err = q.replace(c, member, index, a.voice); err != nil {
 			return err
 		}
@@ -434,6 +460,9 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if a.LinkedMS != 0 && song.LinkedMS != a.LinkedMS {
+			return music.ErrBinding
+		}
 		diagnostic.Song(ctx, song.Title, song.Artist)
 		if s.Ended && a.Kind == "enqueue" {
 			a.Kind = "play"
@@ -441,7 +470,7 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 		diagnostic.Start(ctx, "input", "更新播放队列", labels[a.Kind])
 		elapsed := at.Sub(r.requestAt)
 		correcting = a.Kind != "enqueue" && !s.Ended && q.Current.Inserted && q.Current.Owner == member && !r.requestAt.IsZero() && elapsed >= 0 && elapsed <= correctionWindow
-		if !q.insert(Item{Song: song, Owner: member, Voice: a.voice}, a.Kind, correcting) {
+		if !q.insert(queued(song, member, a.voice), a.Kind, correcting) {
 			s.Revision++
 			s.Position = r.Status().Position
 			r.put(s, playing)
@@ -481,9 +510,14 @@ func (r *Room) apply(ctx context.Context, member string, a Action, at time.Time)
 			if err := r.device.Pause(ctx); err != nil && !errors.Is(err, ErrAlreadyPaused) {
 				return err
 			}
-			r.device.Release()
 		}
 		s.Position = r.Status().Position
+		d, hold := r.device.(interface{ SuspendAt(int64) })
+		if playing && hold && a.Kind == "pause" && (!a.voice || r.localClock) {
+			d.SuspendAt(s.Position)
+		} else if (playing && r.device != nil) || (hold && a.Kind == "stop") {
+			r.device.Release()
+		}
 		if a.Kind == "stop" {
 			s.Position = 0
 			s.Ended = false
@@ -554,9 +588,15 @@ func (r *Room) advance(ctx context.Context, q *Queue) error {
 	}
 	if len(q.Next) == 0 && q.DailyFor != "" {
 		diagnostic.Start(ctx, "music", "衔接每日推荐", "单曲结束后自动续播")
-		c, err := r.lib.Browse(ctx, q.DailyFor, "daily", "")
+		if err := music.CheckBinding(r.lib, q.DailyFor, q.DailyProvider, q.DailyLinkedMS); err != nil {
+			return err
+		}
+		c, err := music.Select(r.lib, q.DailyProvider).Browse(ctx, q.DailyFor, "daily", "")
 		if err != nil {
 			return err
+		}
+		if q.DailyLinkedMS != 0 && len(c.Songs) > 0 && c.Songs[0].LinkedMS != q.DailyLinkedMS {
+			return music.ErrBinding
 		}
 		if err = q.fillDaily(c); err != nil {
 			return err
@@ -608,7 +648,7 @@ func (r *Room) play(ctx context.Context, s Snapshot, replace bool, a Action, cor
 				r.put(previous, false)
 				return err
 			}
-			unavailable := unavailableAudio(err) || errors.Is(err, music.ErrUnclaimed)
+			unavailable := unavailableAudio(err) || errors.Is(err, music.ErrUnclaimed) || errors.Is(err, music.ErrBinding)
 			// A voice list can contain a run of member-only tracks. Search
 			// through it without monopolising the room on a slow service.
 			limit := 5

@@ -6,6 +6,9 @@ export function outputIcon(room){
  return room.local?'device':room.members?'whole':room.output==='windows'?'soundbar':room.output==='mac'?'miniMac':'speaker'
 }
 const paths={
+  favorite:'<path d="m12 2.8 2.9 5.9 6.5.95-4.7 4.57 1.1 6.48-5.8-3.06-5.8 3.06 1.1-6.48-4.7-4.57 6.5-.95Z"/>',
+  offline:'<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+  devices:'<rect x="2" y="4" width="14" height="11" rx="2"/><path d="M6 19h6m-3-4v4"/><rect x="15" y="10" width="7" height="11" rx="1.8" fill="var(--card)"/>',
   airplay:'<path d="M7 17a8 8 0 1 1 10 0M9 14a4 4 0 1 1 6 0"/><path d="m12 15 5 6H7z"/>',
   dlna:'<path d="M4 11a10 10 0 0 1 10 10M4 16a5 5 0 0 1 5 5M4 21h.1M3 7V4h18v15h-3"/>',
   bluetooth:'<path d="m6 7 12 10-6 5V2l6 5L6 17"/>',
@@ -32,6 +35,7 @@ const paths={
   contract:'<path d="M9 3v6H3M21 9h-6V3M3 15h6v6M15 21v-6h6"/>',
   expand:'<path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6"/>',
   device:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 20h8m-4-3v3"/>',
+  sync:'<path d="M20.5 10a8.6 8.6 0 0 0-15-3L3 10m0-6v6h6m-5.5 4a8.6 8.6 0 0 0 15 3l2.5-3m0 6v-6h-6"/>',
   pulse:'<path d="M2 12h4l3-8 5 16 3-8h5"/>',
   speaker:'<rect x="5" y="2" width="14" height="20" rx="5"/><circle cx="12" cy="14.5" r="3.5"/><path d="M11 6.8h2"/>',
   equalizer:'<path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/>',

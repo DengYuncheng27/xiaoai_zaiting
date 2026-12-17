@@ -2,7 +2,7 @@ import {api,$,esc,toast,sheet} from './ui.js'
 import {pushLayer} from './layers.js'
 import {icon,outputIcon} from './icons.js'
 import {compact as mobile} from './mobile.js'
-import {available,primary,platformTabs,accountKey} from './platforms.js'
+import {available,primary,platformTabs,accountKey,canLink} from './platforms.js'
 import {sources} from './format.js'
 import {createSearch,examples} from './search.js'
 import {row,listing,pending} from './library.js'
@@ -280,7 +280,7 @@ export function createLibrary(send){
  async function load(e){
   task?.abort()
   const controller=task=new AbortController()
-  const {room,connected,admin}=context
+  const {room,connected,editable,profile}=context
   const {source,query,el}=e
   e.data=null
   e.stamp=stamp()
@@ -288,7 +288,8 @@ export function createLibrary(send){
   e.platform=provider(e)
   if(!connected){
    el.innerHTML='<div class="link-library">'+icon('note',34)+'<h2>连接音乐平台</h2>'+
-    (admin?'<p>连接后全家共享推荐、红心和歌单。</p><button class="primary" data-do="settings">去连接</button>':'<p>请管理员在家庭设置里连接音乐平台。</p>')+'</div>'
+    (editable?'<p>扫码连接网易云音乐，查看你的歌单、红心和推荐。</p><button class="primary" data-do="connect">去连接</button>':
+     '<p>请管理员连接家庭账号，或创建自己的音乐身份。</p>'+(profile?'<button class="primary" data-do="profiles">选择音乐身份</button>':''))+'</div>'
    return
   }
   if(source==='speak'){
@@ -317,14 +318,23 @@ export function createLibrary(send){
  function sync(room,state,waiting){
   const account=accountKey(state)
   const reset=context&&context.account!==account
+  // Popping a page also pops any open dialog above it. Wait until the
+  // dialog closes when a background poll notices an account change.
+  if(reset&&sheet.open){task?.abort();return}
+  const switched=context&&context.profile?.id!==state.profile?.id
   const changed=context&&room.id!==context.room.id
   const live=available(state)
   if(reset||!context)selected=primary(state)?.id||''
-  context={room,account,admin:state.user.admin,connected:live.length>0,live,waiting}
+  context={room,account,editable:canLink(state),profile:state.profile,connected:live.length>0,live,waiting}
   mixButton.hidden=!context.connected
   if(reset){
+   const reopen=switched&&!!leave&&!lower
+   const source=switched?category.source:'daily'
    close()
-   category=create('daily');view=null
+   task?.abort()
+   category=create(source==='mix'&&!context.connected?'daily':source)
+   view=null
+   if(reopen)enter(mobile.matches)
   }
   if(result){
    if(changed){
@@ -389,6 +399,9 @@ export function createLibrary(send){
   else if(track)act={kind:'start',source,query,value:+d.index,picked:true}
   if(!act)return
   if(act.kind==='start'&&e.platform)act.provider=e.platform
+  // A second browser can replace this identity's login while the list is visible.
+  const sourceID=track?.provider||e.platform
+  if(context.profile)act.linked_ms=context.live.find(p=>p.id===sourceID)?.linked_ms
   const room=context.room
   b.disabled=true
   try{

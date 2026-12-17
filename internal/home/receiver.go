@@ -77,7 +77,7 @@ func downloadKit(w http.ResponseWriter, kind string, files []binaryFile, config 
 	} else {
 		usage += "适用于 64 位 Windows。请先将 ffmpeg.exe 放到此目录或系统 PATH，再双击 zaiting-output.exe 。程序在后台运行。\n"
 	}
-	usage += "保持接收程序运行，回到「在听」的「添加播放设备」选择音箱。电脑的系统音量不会改变。"
+	usage += "保持接收程序运行，回到「在听」的「设备管理」，展开「新发现」添加音箱。电脑的系统音量不会改变。"
 	dst, err := write("使用说明.txt", 0600)
 	if err != nil {
 		return

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {pickDevice} from './device-picker.mjs'
 import {setTimeout as delay} from 'node:timers/promises'
 
 // Timings reproduce a short first sentence followed by a 4.108 s rest.
@@ -85,13 +86,17 @@ export async function checkWordView(browser,origin){
   await jump(49900)
   await mask(49900-48861)
   await p.locator('.lyric-lines.has-view').waitFor()
-  await f.waitForFunction(()=>document.querySelector('[data-amll-role="line"][class*="_active"]')?.getBoundingClientRect().bottom<innerHeight)
+  // WebKit can briefly position the entire lyric block above the viewport
+  // during a resize. Measure the gaps only once the phone layout is visible.
   await delay(180)
-  const gaps=await f.evaluate(()=>{
+  const gaps=await (await f.waitForFunction(()=>{
+   const active=document.querySelector('[data-amll-role="line"][class*="_active"]')?.getBoundingClientRect()
+   if(!active||active.bottom<=0||active.bottom>=innerHeight)return false
    const rects=[...document.querySelectorAll('[data-amll-role=line-wrapper]')].map(el=>el.getBoundingClientRect())
     .filter(r=>r.height&&r.bottom>0&&r.top<innerHeight).sort((a,b)=>a.top-b.top)
+   if(rects.length<3)return false
    return rects.slice(1).map((r,i)=>r.top-rects[i].bottom)
-  })
+  })).jsonValue()
   assert.ok(gaps.length>=2&&gaps.every(d=>d>=-2),'bilingual rows overlap on a phone: '+gaps)
   await p.locator('.type-btn').click()
   await p.locator('[data-read=translate]').click()
@@ -173,7 +178,7 @@ export async function checkWordView(browser,origin){
   await p.reload()
   const action=id=>p.locator('[data-do="'+id+'"]:visible').first().click()
   await action('devices')
-  await p.locator('[data-choice="local"]').click()
+  await pickDevice(p,'local')
   await p.locator('.room[data-output="local"]').waitFor()
   await action('library')
   await p.locator('[data-category="liked"]').click()

@@ -28,9 +28,7 @@ type playGroup struct {
 
 func (g *playGroup) view(u profile) object {
 	status := g.room.Status()
-	if u.ID == guestID {
-		status.Current.Owner = ""
-	}
+	status.Current.Owner = u.displayOwner(status.Current.Owner)
 	levels := maps.Clone(g.demoLevels)
 	if g.sender != nil {
 		levels = g.sender.Levels()
@@ -41,7 +39,7 @@ func (g *playGroup) view(u profile) object {
 			}
 		}
 	}
-	return object{"id": g.id, "name": "全屋播放", "origin": g.origin, "members": g.members, "player": status, "levels": levels}
+	return object{"id": g.id, "name": "全屋播放", "origin": g.origin, "members": g.members, "player": status, "levels": levels, "latestVoice": g.room.LatestVoice()}
 }
 
 func (a *App) canGroup() bool {
@@ -391,33 +389,48 @@ func (a *App) voiceAction(ctx context.Context, d speaker, p *player.Room, user s
 		p = g.room
 	}
 	a.mu.RUnlock()
-	if err := a.conflict(d.ID, g); err != nil {
+	lag := time.Now().UnixMilli() - turn.stamp
+	if ctx.Err() != nil || lag > 12500 {
+		return nil
+	}
+	reject := func(err error) error {
+		if !turn.volume {
+			p.RejectVoice(ctx, user, turn.action, lag, err)
+		}
 		return err
 	}
-	if g != nil && p == g.room && a.calibration != nil {
-		return errTesting
+	if a.services != nil && a.services.For(user).Default() == "" {
+		return reject(errors.New("请先在家庭设置里连接一个音乐平台"))
 	}
-	if ctx.Err() != nil || time.Now().UnixMilli()-turn.stamp > 12500 {
-		return nil
+	if err := a.conflict(d.ID, g); err != nil {
+		return reject(err)
+	}
+	if g != nil && p == g.room && a.calibration != nil {
+		return reject(errTesting)
 	}
 	if turn.volume {
 		p.SpeakerVolume(ctx, time.UnixMilli(turn.stamp))
 		return nil
 	}
-	return p.VoiceFrom(ctx, source, user, turn.action, time.Now().UnixMilli()-turn.stamp)
+	err := p.VoiceFrom(ctx, source, user, turn.action, lag)
+	if turn.retry && errors.Is(err, player.ErrBusy) {
+		return reject(err)
+	}
+	return err
 }
 
 // A QQ login change must not interrupt a song playing through NetEase,
 // or vice versa. Re-check the current song after any in-flight handoff.
-func (a *App) revokeGroupProvider(provider string) {
+func (a *App) revokeGroupProvider(identity, provider string) {
 	a.routing.Lock()
 	defer a.routing.Unlock()
 	a.mu.RLock()
 	g := a.group
 	a.mu.RUnlock()
 	if g != nil {
-		name, _, _ := music.SplitID(g.room.Status().Current.Song.ID)
-		if name == provider {
+		it := g.room.Status().Current
+		name, _, _ := music.SplitID(it.Song.ID)
+		if name == provider && musicIdentity(it.Owner) == identity {
 			a.dropGroup(nil)
 		}
 	}

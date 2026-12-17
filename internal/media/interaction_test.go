@@ -15,12 +15,14 @@ import (
 )
 
 type panelSpeaker struct {
+	ignorePause bool
 	testMi
 	hub     *Hub
 	panel   int
 	onGuard *int
 	fail    bool
 	volume  int
+	muted   *bool
 	buffers int
 }
 
@@ -44,6 +46,7 @@ func (m *panelSpeaker) QuietReply(context.Context, string) func() (bool, error) 
 	m.calls = append(m.calls, "quiet")
 	return func() (bool, error) { m.calls = append(m.calls, "release"); return true, nil }
 }
+func (m *panelSpeaker) PanelMuted(context.Context, string) *bool { return m.muted }
 func (m *panelSpeaker) PanelPlayback(context.Context, string) int {
 	state := m.panel
 	if m.onGuard != nil {
@@ -51,6 +54,12 @@ func (m *panelSpeaker) PanelPlayback(context.Context, string) int {
 		m.onGuard = nil
 	}
 	return state
+}
+func (m *panelSpeaker) PlayerOp(ctx context.Context, id, action string) error {
+	if action == "pause" && !m.ignorePause || action == "stop" {
+		m.status = xiaomi.PlayPaused
+	}
+	return m.testMi.PlayerOp(ctx, id, action)
 }
 func (m *panelSpeaker) SetVolume(context.Context, string, int) error {
 	m.calls = append(m.calls, "volume")
@@ -67,6 +76,7 @@ func panelRoom(t *testing.T, model string) (*player.Room, *panelSpeaker) {
 		}
 		return "audio", nil
 	}, "one", model)
+	s.Binding = func(player.Item) int64 { return 1 }
 	s.open = func(context.Context, string) (*Clip, error) {
 		mi.calls = append(mi.calls, "validate")
 		return clip(1000), nil
@@ -92,19 +102,25 @@ func TestVoiceMasksOnlyLiveReplacementAndStopsAfterValidation(t *testing.T) {
 		t.Run(model, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				r, m := panelRoom(t, model)
+				want := []string{"resolve", "validate", "pause", "stop", "push"}
+				failed := []string{"resolve"}
+				if model == "OH2P" {
+					want = append(append([]string{"quiet"}, want...), "release")
+					failed = []string{"quiet", "resolve", "release"}
+				}
 				for _, phrase := range []string{"播放我喜欢的音乐", "播放成都", "只播放泡沫"} {
 					m.calls = nil
 					if err := requestVoice(t, r, phrase); err != nil {
 						t.Fatal(err)
 					}
-					if !slices.Equal(m.calls, []string{"quiet", "resolve", "validate", "pause", "stop", "push", "release"}) {
+					if !slices.Equal(m.calls, want) {
 						t.Fatal(phrase, m.calls)
 					}
 				}
 				old := r.Status()
 				m.calls = nil
 				m.fail = true
-				if !errors.Is(requestVoice(t, r, "播放晴天"), online.ErrNoAudio) || !slices.Equal(m.calls, []string{"quiet", "resolve", "release"}) {
+				if !errors.Is(requestVoice(t, r, "播放晴天"), online.ErrNoAudio) || !slices.Equal(m.calls, failed) {
 					t.Fatal("transport commands before validation", m.calls)
 				}
 				if st := r.Status(); !st.Playing || st.Current != old.Current || st.Revision != old.Revision {
@@ -125,6 +141,32 @@ func TestVoiceMasksOnlyLiveReplacementAndStopsAfterValidation(t *testing.T) {
 				}
 				if !slices.Equal(m.calls, []string{"resolve", "validate", "push"}) {
 					t.Fatal("web search interrupted old stream", m.calls)
+				}
+			})
+		})
+	}
+}
+
+func TestVoiceOutputChecksMuteWithoutWritingIt(t *testing.T) {
+	for _, scenario := range []string{"muted", "unmuted", "unknown", "zero"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, m := panelRoom(t, "qh2p")
+				muted := scenario == "muted"
+				if scenario != "unknown" {
+					m.muted = &muted
+				}
+				if scenario == "zero" {
+					m.volume = 0
+				}
+				if err := requestVoice(t, r, "放点歌呗"); err != nil {
+					t.Fatal(err)
+				}
+				steps := r.Diagnostics("one", true)[0].Steps
+				last := steps[len(steps)-1]
+				if last.Label != "检查扬声器" || (last.State == "warn") != (muted || m.volume == 0) ||
+					!slices.Equal(m.calls, []string{"resolve", "validate", "pause", "stop", "push"}) {
+					t.Fatal(last, m.calls)
 				}
 			})
 		})

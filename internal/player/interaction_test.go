@@ -110,6 +110,57 @@ func TestVolumeReplyRecovery(t *testing.T) {
 	}
 }
 
+func TestWakeBeforeVolumeRecognition(t *testing.T) {
+	for _, scenario := range []string{"wake", "late poll", "no command", "unchanged", "zero", "screen", "user pause", "expired", "foreign", "self resume"} {
+		t.Run(scenario, func(t *testing.T) {
+			r, d, now, tick := speakerRoom(t)
+			d.status = Feedback{Padded: true, Position: -1, Volume: 23}
+			tick(2400 * time.Millisecond)
+			frozen := r.Status()
+			at := now.Add(1720 * time.Millisecond)
+			d.status.Volume = 13
+			switch scenario {
+			case "late poll", "no command":
+				tick(2400 * time.Millisecond)
+			case "unchanged":
+				d.status.Volume = 23
+			case "zero":
+				d.status.Volume = 0
+			case "screen":
+				d.status.Paused, d.status.PanelPaused = true, true
+			case "expired":
+				at = now.Add(3100 * time.Millisecond)
+			case "foreign":
+				d.status.Foreign = true
+			case "self resume":
+				d.status.Playing = true
+			}
+			if received := at.Add(280 * time.Millisecond); now.Before(received) {
+				*now = received
+			}
+			if scenario != "no command" {
+				r.SpeakerVolume(t.Context(), at)
+			}
+			if scenario == "user pause" {
+				say(t, r, "暂停")
+			}
+			for range 10 {
+				tick(600 * time.Millisecond)
+			}
+			got := r.Status()
+			resume := scenario == "wake" || scenario == "late poll"
+			want := []int64{0}
+			if resume {
+				want = append(want, frozen.Position)
+			}
+			if !slices.Equal(d.offsets, want) || d.volumes != 0 || got.Current != frozen.Current ||
+				got.Playing != (resume || scenario == "self resume") || resume && got.Volume != 13 {
+				t.Fatal("unexpected recovery", d.offsets, got)
+			}
+		})
+	}
+}
+
 func TestAdjustmentCannotResurrectPlayback(t *testing.T) {
 	for _, scenario := range []string{"pause before", "pause after", "voice pause", "stop", "screen", "stale", "old track", "new track", "foreign", "offline", "cancelled", "declined"} {
 		t.Run(scenario, func(t *testing.T) {

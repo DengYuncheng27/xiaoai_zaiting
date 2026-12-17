@@ -12,7 +12,8 @@ import (
 	"zaiting/internal/xiaomi"
 )
 
-// Only the watermark is kept. Do not persist raw speech or assistant replies.
+// Only the watermark is kept here. Accepted music commands can be shown
+// in the room's in-memory diagnostics. Never persist speech or replies.
 // The first successful read after activation seeds it without replaying history.
 type cursor struct {
 	initialised bool
@@ -21,9 +22,11 @@ type cursor struct {
 }
 
 type heard struct {
+	owner  string // captured when the speaker submitted this batch
 	action player.Action
 	stamp  int64
 	volume bool // native volume change, never forwarded as a player command
+	retry  bool
 }
 
 // A poll can include several requests made while the previous song was
@@ -68,7 +71,7 @@ func (v *cursor) take(records []xiaomi.Record, now time.Time) []heard {
 			}
 			break
 		}
-		act, err := player.Interpret(r.Query)
+		act, err := player.InterpretVoice(r.Query)
 		if err != nil {
 			break
 		}
@@ -108,12 +111,11 @@ func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		processVoice(ctx, turns, func(c context.Context, turn heard) error {
-			// Voice never takes an identity from the speaker or caller.
-			owner := a.members.adminID()
-			if owner == "" || a.services.Default() == "" {
+			// The voice setting is independent of browser selections.
+			if turn.owner == "" {
 				return nil
 			}
-			return a.voiceAction(c, d, p, owner, turn)
+			return a.voiceAction(c, d, p, turn.owner, turn)
 		})
 	})
 	defer wg.Wait()
@@ -152,13 +154,17 @@ func (a *App) listen(ctx context.Context, d speaker, p *player.Room) {
 		// should not add another full interval before seeing a request.
 		delay = max(150*time.Millisecond, 500*time.Millisecond-time.Since(started))
 		batch := v.take(recs, time.Now())
-		if a.services.Default() == "" {
+		owner := a.identities.voice()
+		if a.services.For(owner).Default() == "" {
 			a.voiceState(d.ID, "account")
-			continue
+		} else {
+			a.voiceState(d.ID, "ready")
 		}
-		a.voiceState(d.ID, "ready")
 		if len(batch) == 0 {
 			continue
+		}
+		for i := range batch {
+			batch[i].owner = owner
 		}
 		select {
 		case turns <- batch:
@@ -223,6 +229,7 @@ func startTurn(ctx context.Context, turn heard, apply func(context.Context, hear
 			select {
 			case <-c.Done():
 			case <-time.After(400 * time.Millisecond):
+				turn.retry = true
 				_ = apply(c, turn)
 			}
 		}

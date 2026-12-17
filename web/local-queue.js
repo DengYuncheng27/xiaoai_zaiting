@@ -58,7 +58,7 @@ function arrange(q){
 export function collection(list,start=0,mode='order'){
  if(!list.songs?.length)throw new Error('这里没有可以播放的歌曲')
  if(!list.songs[start])throw new Error('列表已更新，请重新选择')
- const items=list.songs.map((song,i)=>({song,slot:i+1,from:list.name,...list.mix?.[i]}))
+ const items=list.songs.map((song,i)=>({song,slot:i+1,from:list.name,...list.mix?.[i],...list.binding}))
  if(mode==='shuffle'&&!list.mix?.length)return arrange({...blank(),base:items,mode,current:items[start]})
  return {...blank(),mode,base:items,current:items[start],history:items.slice(Math.max(0,start-50),start),next:items.slice(start+1)}
 }
@@ -109,7 +109,7 @@ export function change(old,a,song){
    break
   case 'enqueue': case 'only': case 'play': {
    const enqueue=a.kind==='enqueue'&&q.current.song.id
-   const item={song,from:enqueue?'预约播放':'临时点歌',inserted:true}
+   const item={song,from:enqueue?'预约播放':'临时点歌',inserted:true,...a.binding}
    if(enqueue&&q.next.some(it=>it.inserted&&it.song.id===song.id))break
    if(!q.promoted.includes(song.id)&&q.base.some(it=>it.song.id===song.id))q.promoted=[...q.promoted,song.id]
    q.next=q.next.filter(it=>it.song.id!==song.id)
@@ -122,7 +122,7 @@ export function change(old,a,song){
     if(!a.correcting)remember()
     q.current=item
     q.finish=a.kind==='only'
-    if(!q.base.length&&!q.next.length&&!q.finish)q.dailyFor=true
+    if(!q.base.length&&!q.next.length&&!q.finish&&!q.dailyFor)q.dailyFor=a.binding||true
    }
    break
   }
@@ -155,7 +155,7 @@ export function change(old,a,song){
 }
 export function extend(q,daily){
  const heard=new Set([q.current.song.id,...q.history.filter(it=>it.inserted).map(it=>it.song.id)])
- const base=(daily.songs||[]).map((song,i)=>({song,slot:i+1,from:daily.name}))
+ const base=(daily.songs||[]).map((song,i)=>({song,slot:i+1,from:daily.name,...daily.binding}))
  const next=base.filter(it=>!heard.has(it.song.id))
  if(!next.length)throw new Error('今天没有更多推荐了')
  const promoted=base.filter(it=>heard.has(it.song.id)).map(it=>it.song.id)

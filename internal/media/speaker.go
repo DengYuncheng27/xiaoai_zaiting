@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 	"zaiting/internal/diagnostic"
 	"zaiting/internal/music"
@@ -24,6 +25,9 @@ type Speaker struct {
 	resolve             Resolve
 	id, model           string
 	active              *Lease
+	Binding             func(player.Item) int64 // current music login, zero when unavailable
+	binding             int64
+	paused              atomic.Pointer[pausedClip]
 	current             player.Item
 	offset              int64
 	open                func(context.Context, string) (*Clip, error)
@@ -47,20 +51,71 @@ func (s *Speaker) foreign(p xiaomi.PlayStatus) bool {
 	return (p.Playing() || p.Status == xiaomi.PlayPaused) && xiaomi.UsesMusicAPI(s.model) && p.AudioID != "" && p.AudioID != xiaomi.OurAudioID
 }
 func (s *Speaker) Pause(ctx context.Context) error {
+	diagnostic.Start(ctx, "output", "核对当前音源", "")
 	p, err := s.mi.PlayStatus(ctx, s.id)
 	if err == nil && s.foreign(p) {
 		return ErrForeign
 	}
-	if pauseErr := s.sendPause(ctx); pauseErr != nil && (err != nil || p.Status != xiaomi.PlayPaused) {
-		return pauseErr
-	}
-	return nil
+	return s.sendPause(ctx, err == nil && p.Playing() && (p.AudioID == "" || p.AudioID == xiaomi.OurAudioID))
 }
-func (s *Speaker) sendPause(ctx context.Context) error {
-	if err := s.mi.PlayerOp(ctx, s.id, "pause"); err != nil {
-		return ErrMi
+
+var errPauseUnconfirmed = errors.New("未能确认音箱已暂停，请重试")
+
+// A successful relay only acknowledges delivery. Some firmware continues
+// playing buffered audio until stop, even after the URL has been revoked.
+// Only escalate for a stream we actually delivered, with two fresh playing
+// samples and no evidence of another source. Resume uses the saved MP3 offset.
+func (s *Speaker) sendPause(ctx context.Context, allowStop bool) error {
+	for _, action := range []string{"pause", "stop"} {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if action == "stop" {
+			if !allowStop || s.active == nil {
+				return errPauseUnconfirmed
+			}
+			diagnostic.Start(ctx, "output", "音箱仍在播放，停止当前音频", "保留队列和进度")
+		}
+		if action == "pause" {
+			diagnostic.Start(ctx, "send", "发送暂停指令", "")
+		}
+		if err := s.mi.PlayerOp(ctx, s.id, action); err != nil {
+			diagnostic.Warn(ctx, "音箱未确认指令，正在核对播放状态")
+		}
+		diagnostic.Start(ctx, "output", "确认音箱已暂停", "")
+		// Read immediately after the relay replies. Allow at least half a
+		// second for delayed firmware before counting a second playing sample.
+		next := time.Now().Add(500 * time.Millisecond)
+		for attempt := range 2 {
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(max(100*time.Millisecond, time.Until(next))):
+				}
+			}
+			p, err := s.readStatus(ctx, false, true)
+			if err != nil {
+				allowStop = false
+				continue
+			}
+			if s.foreign(p) {
+				return ErrForeign
+			}
+			switch p.Status {
+			case xiaomi.PlayPaused, xiaomi.PlayStopped, xiaomi.PlayIdle3:
+				diagnostic.Note(ctx, "音箱已确认暂停")
+				return nil
+			case xiaomi.PlayPlaying:
+				if p.AudioID != "" && p.AudioID != xiaomi.OurAudioID {
+					return ErrForeign
+				}
+			default:
+				allowStop = false
+			}
+		}
 	}
-	return nil
+	return errPauseUnconfirmed
 }
 func (s *Speaker) Volume(ctx context.Context, v int) error {
 	if err := s.mi.SetVolume(ctx, s.id, v); err != nil {
@@ -93,7 +148,56 @@ func (s *Speaker) Report(ctx context.Context) (player.Feedback, error) {
 	}
 	return report, nil
 }
+
+const resumeWindow = 2 * time.Minute
+
+type pausedClip struct {
+	item    player.Item
+	binding int64
+	clip    *Clip
+	timer   *time.Timer
+}
+
+// SuspendAt revokes the URL immediately. Only the verified MP3 survives,
+// for one short pause on this speaker. Expiry cannot close a resumed clip.
+func (s *Speaker) SuspendAt(_ int64) {
+	if s.active == nil || s.binding == 0 || !s.active.clip.Healthy() {
+		s.Release()
+		return
+	}
+	p := &pausedClip{item: s.current, binding: s.binding, clip: s.active.clip}
+	s.active.Drop()
+	s.active = nil
+	s.Release()
+	s.paused.Store(p)
+	p.timer = time.AfterFunc(resumeWindow, func() {
+		if s.paused.CompareAndSwap(p, nil) {
+			p.clip.Close()
+		}
+	})
+}
+
+// Duration may have been corrected from the delivered frames since Push.
+func sameRecording(a, b player.Item) bool {
+	return a.Owner == b.Owner && a.LinkedMS == b.LinkedMS && a.Song.ID == b.Song.ID
+}
+
+func (s *Speaker) takePaused(it player.Item, binding int64) *Clip {
+	p := s.paused.Swap(nil)
+	if p == nil {
+		return nil
+	}
+	p.timer.Stop()
+	if binding != 0 && p.binding == binding && sameRecording(p.item, it) && p.clip.Healthy() {
+		return p.clip
+	}
+	p.clip.Close()
+	return nil
+}
+
 func (s *Speaker) Release() {
+	s.takePaused(player.Item{}, 0)
+	s.binding = 0
 	if s.active != nil {
 		s.active.Drop()
 		s.active.clip.Close()
@@ -107,7 +211,7 @@ func (s *Speaker) Release() {
 
 // Some QH2P firmwares acknowledge a replacement but never request its URL.
 // Only interrupt a confirmed stream of our own, and only retry once.
-func (s *Speaker) retry(ctx context.Context, l *Lease) error {
+func (s *Speaker) retry(ctx context.Context, l *Lease, warm bool) error {
 	select {
 	case <-ctx.Done():
 		return ErrNotFetched
@@ -130,19 +234,30 @@ func (s *Speaker) retry(ctx context.Context, l *Lease) error {
 	// QH2P can return only status and volume. A previously fetched lease
 	// from this room establishes ownership when there is no audio_id.
 	// A positive foreign ID above always wins over that evidence.
-	if !p.Playing() || s.active == nil {
-		return nil
+	if warm {
+		// The paused URL was revoked. Do not stop an unidentifiable
+		// playing source that could have taken over during the pause.
+		if (p.Playing() || p.AudioID != "") && p.AudioID != xiaomi.OurAudioID {
+			return ErrForeign
+		}
+		if !p.Playing() && p.Status != xiaomi.PlayPaused && p.Status != xiaomi.PlayStopped && p.Status != xiaomi.PlayIdle3 {
+			return ErrNotFetched
+		}
+	} else {
+		if !p.Playing() || s.active == nil {
+			return nil
+		}
+		select {
+		case <-s.active.Fetched:
+		default:
+			return nil
+		}
 	}
 	if ctx.Err() != nil {
 		return ErrNotFetched
 	}
-	select {
-	case <-s.active.Fetched:
-	default:
-		return nil
-	}
 	diagnostic.Warn(ctx, "新音频未被读取，已确认上一条流由本服务推送")
-	diagnostic.Start(ctx, "send", "暂停并停止旧流", "QH2P 仅重试一次")
+	diagnostic.Start(ctx, "send", "暂停并停止旧流", "仅重试一次")
 	_ = s.mi.PlayerOp(ctx, s.id, "pause")
 	if err := s.mi.PlayerOp(ctx, s.id, "stop"); err != nil {
 		return ErrMi
@@ -158,9 +273,16 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 	// No transport command is allowed until the URL and MP3 have
 	// been verified. A temporary voice mute is independent of playback.
 	result := player.Delivery{Volume: -1, SourceFailed: true}
-	var c *Clip
-	reuse := s.active != nil && s.current.Owner == it.Owner && s.current.Song.ID == it.Song.ID && s.active.clip.Healthy()
-	if reuse {
+	var binding int64
+	if s.Binding != nil {
+		binding = s.Binding(it)
+	}
+	c := s.takePaused(it, binding)
+	warm := c != nil && ctx.Value(voiceKey{}) == nil
+	reuse := s.active != nil && (s.Binding == nil || binding != 0 && binding == s.binding) && sameRecording(s.current, it) && s.active.clip.Healthy()
+	if c != nil {
+		diagnostic.Start(ctx, "music", "复用暂停前的音频", "从保存的进度继续")
+	} else if reuse {
 		diagnostic.Start(ctx, "music", "复用当前音频", "使用内存缓冲")
 		c = s.active.clip
 	} else {
@@ -208,7 +330,7 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 	// Xiaomi may acknowledge REPLACE_ALL over native media without ever
 	// fetching the new URL. Stop only after a playable source is ready.
 	// Same-track seeks take the non-interrupting path with a bounded retry.
-	if s.active == nil || ctx.Value(voiceKey{}) != nil {
+	if (s.active == nil && !warm) || ctx.Value(voiceKey{}) != nil {
 		diagnostic.Start(ctx, "send", "暂停原播放", "")
 		pauseErr := s.mi.PlayerOp(ctx, s.id, "pause")
 		if pauseErr != nil {
@@ -239,8 +361,8 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 	diagnostic.Start(ctx, "output", "等待音箱取流", "指令已送达，等待实际读取")
 	check, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	if replace && s.active != nil && strings.EqualFold(s.model, "QH2P") {
-		if err = s.retry(check, lease); err != nil {
+	if warm || (replace && s.active != nil && strings.EqualFold(s.model, "QH2P")) {
+		if err = s.retry(check, lease, warm); err != nil {
 			return result, err
 		}
 	}
@@ -261,14 +383,18 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 				}
 			}
 			if p.Position < 0 {
-				diagnostic.Note(ctx, "确认在播 · 设备未报告进度，按时间估算")
+				diagnostic.Note(ctx, "音箱报告在播，未返回进度 · 进度按时间估算")
 			} else {
 				diagnostic.Note(ctx, "音箱确认在播")
 			}
+			s.checkVoiceOutput(check, p.Volume)
 			s.active = lease
 			s.panelPlaying = false
 			s.panelPaused = false
 			s.current = it
+			if !reuse {
+				s.binding = binding
+			}
 			s.offset = offset
 			committed = true
 			result.Volume = p.Volume

@@ -63,6 +63,9 @@ enum Packet {
 }
 
 pub struct Track {
+    pub delay_ms: u64,
+    paused: bool,
+    pub first_after_change: Option<i64>,
     rx: mpsc::Receiver<Packet>,
     first: Option<Vec<u8>>,
     count: u64,
@@ -145,6 +148,9 @@ impl Track {
             return Err(io::ErrorKind::InvalidData.into());
         };
         Ok(Self {
+            delay_ms: DELAY_MS,
+            paused: false,
+            first_after_change: None,
             rx,
             first: Some(first),
             count: 0,
@@ -154,7 +160,15 @@ impl Track {
         })
     }
 
+    pub fn hold(&mut self, pause: bool) {
+        self.paused = pause;
+        self.first_after_change = None;
+    }
+
     fn frame(&mut self) -> Vec<u8> {
+        if self.paused {
+            return SILENT_AAC_LC_STEREO.to_vec();
+        }
         if self.end.is_none() {
             match self
                 .first
@@ -180,11 +194,12 @@ impl Track {
     }
     pub fn elapsed_ms(&self) -> u64 {
         let tail = self.end.map_or(0, |t| t.elapsed().as_millis() as u64);
-        (encoder_pts_us(self.count) as u64 / 1000).saturating_sub(DELAY_MS.saturating_sub(tail))
+        (encoder_pts_us(self.count) as u64 / 1000)
+            .saturating_sub(self.delay_ms.saturating_sub(tail))
     }
     pub fn done(&self) -> bool {
         self.end
-            .is_some_and(|t| t.elapsed() >= Duration::from_millis(DELAY_MS + 200))
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(self.delay_ms + 200))
     }
     pub fn origin(&self, capture: i64, pts: i64, offset: i64) -> Option<i64> {
         self.captures
@@ -203,6 +218,9 @@ impl AuSource for Music {
         let index = track.count;
         let aac = track.frame();
         let capture_us = now_us().max(track.captures.back().map_or(0, |(t, _)| t + 1));
+        if track.paused || track.count > index {
+            track.first_after_change.get_or_insert(capture_us);
+        }
         if track.count > index {
             if track.captures.len() == 96 {
                 track.captures.pop_front();
@@ -222,6 +240,9 @@ mod tests {
         tx.send(Packet::Audio(vec![2])).unwrap();
         tx.send(Packet::End).unwrap();
         let mut track = Track {
+            delay_ms: DELAY_MS,
+            paused: false,
+            first_after_change: None,
             rx,
             first: Some(vec![1]),
             count: 0,
@@ -235,6 +256,13 @@ mod tests {
         );
         assert_eq!(track.origin(8, 0, 0), None);
         assert_eq!(track.frame(), [1]);
+        track.hold(true);
+        for _ in 0..64 {
+            assert_eq!(track.frame(), SILENT_AAC_LC_STEREO);
+        }
+        assert_eq!(track.count, 1);
+        assert!(!track.done());
+        track.hold(false);
         assert_eq!(track.frame(), [2]);
         assert_eq!(track.elapsed_ms(), 0);
         track.count = 150;
@@ -252,6 +280,9 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         drop(tx);
         let mut track = Track {
+            delay_ms: DELAY_MS,
+            paused: false,
+            first_after_change: None,
             rx,
             first: None,
             count: 0,

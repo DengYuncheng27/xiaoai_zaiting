@@ -22,9 +22,10 @@ const cookieName = "zt_session"
 const guestID = "guest" // Reserved actor for shared speaker history, never a login.
 
 type profile struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Admin bool   `json:"admin"`
+	listenerID string // request-scoped music selection, never trusted for privileges
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Admin      bool   `json:"admin"`
 }
 type member struct {
 	profile
@@ -46,8 +47,7 @@ type accounts struct {
 	records
 	code string
 	dir  string
-	// A single login backs all household music. A member ID is only an
-	// actor for permissions, history and per-browser stream isolation.
+	// Reuse the original login for the default music identity.
 	music   *online.Netease
 	limiter *auth.Limiter
 }

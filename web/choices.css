@@ -18,8 +18,6 @@
 .choice-menu button[aria-checked=true]{background:var(--checked);color:var(--pick)}
 .choice-menu [aria-checked=true] .choice-check{opacity:1}
 .choice-menu.stretch button{gap:10px}
-.choice-menu.outputs button{padding-block:9px}
-.choice-menu.outputs .choice-word small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .choice-field{display:flex;align-items:center;min-height:46px;gap:9px;justify-content:space-between;padding-inline:14px;width:100%;border:1px solid var(--line);font-size:14px;text-align:left}
 .choice-field[aria-expanded=true]{background:var(--soft);border-color:#d8d1c8}
 .choice-field svg{flex:none;transition:transform .16s}

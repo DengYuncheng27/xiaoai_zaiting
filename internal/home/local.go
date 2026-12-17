@@ -25,15 +25,14 @@ func guestBrowser(w http.ResponseWriter, r *http.Request, secure bool) string {
 	return token
 }
 
-// Music comes from the household connection. Media leases still belong
-// only to the requesting member, browser session and tab.
+// A clip stays with the same browser even if its active library changes.
 func (a *App) localAPI(w http.ResponseWriter, r *http.Request, u profile, session string) (any, int, error) {
 	if a.cfg.PairOnly {
 		return nil, 403, errors.New("当前处于只读连接模式")
 	}
 	ctx := r.Context()
 	path := strings.TrimPrefix(r.URL.Path, "/api/local/")
-	if !a.cfg.Demo && a.services.Default() == "" {
+	if r.Method == http.MethodPost && path != "prepare" && !a.cfg.Demo && a.services.For(u.actor()).Default() == "" {
 		return nil, 403, online.ErrNotSigned
 	}
 	if r.Method == "GET" || r.Method == "HEAD" {
@@ -69,6 +68,7 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 	switch path {
 	case "mix":
 		var input struct {
+			LinkedMS int64    `json:"linked_ms"`
 			Provider string   `json:"provider"`
 			Recent   []string `json:"recent"`
 		}
@@ -80,7 +80,10 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 				return nil, 400, player.ErrInvalid
 			}
 		}
-		list, err := music.Mix(ctx, a.lib, u.ID, input.Provider, input.Recent)
+		if !a.cfg.Demo && music.CheckBinding(a.lib, u.actor(), input.Provider, input.LinkedMS) != nil {
+			return nil, 409, errNewAccount
+		}
+		list, err := music.Mix(ctx, a.lib, u.actor(), input.Provider, input.Recent)
 		if err != nil {
 			return nil, 400, err
 		}
@@ -97,7 +100,7 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 			return nil, 400, err
 		}
 		if act.Source == "request" {
-			song, err := music.Lookup(ctx, music.Select(a.lib, act.Provider), u.ID, act.Query, act.Artist)
+			song, err := music.Lookup(ctx, music.Select(a.lib, act.Provider), u.actor(), act.Query, act.Artist)
 			if err != nil {
 				return nil, 400, err
 			}
@@ -106,8 +109,9 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 		return object{"action": act}, 200, nil
 	case "prepare":
 		var in struct {
-			ID  string `json:"id"`
-			Tab string `json:"tab"`
+			LinkedMS int64  `json:"linked_ms"`
+			ID       string `json:"id"`
+			Tab      string `json:"tab"`
 		}
 		if decode(r, &in) != nil || len(in.Tab) < 10 || len(in.Tab) > 64 {
 			return nil, 400, player.ErrInvalid
@@ -122,21 +126,28 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 			}
 			return object{"path": "/api/local/demo/" + in.ID + ".wav"}, 200, nil
 		}
+		if music.CheckBinding(a.lib, u.actor(), provider, in.LinkedMS) != nil {
+			return nil, 422, music.ErrBinding
+		}
+		if a.services.For(u.actor()).Default() == "" {
+			return nil, 403, online.ErrNotSigned
+		}
 		select {
 		case a.preparing <- struct{}{}:
 			defer func() { <-a.preparing }()
 		case <-ctx.Done():
 			return nil, 408, ctx.Err()
 		}
-		n := a.services.Provider(provider)
+		services := a.services.For(u.actor())
+		n := services.Provider(provider)
 		if n == nil {
 			return nil, 400, music.ErrProvider
 		}
 		stamp := n.Account().LinkedMS
 		diagnostic.Start(ctx, "music", "获取完整播放权限", n.Label())
-		raw, err := a.services.Resolve(ctx, music.Song{ID: in.ID})
+		raw, err := services.ResolveBound(ctx, music.Song{ID: in.ID}, in.LinkedMS)
 		if err != nil {
-			if errors.Is(err, online.ErrNoAudio) || errors.Is(err, online.ErrRestricted) || errors.Is(err, online.ErrTrial) {
+			if errors.Is(err, online.ErrNoAudio) || errors.Is(err, online.ErrRestricted) || errors.Is(err, online.ErrTrial) || errors.Is(err, music.ErrBinding) {
 				return nil, 422, err
 			}
 			return nil, 502, err
@@ -149,6 +160,9 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 			}
 			return nil, 502, err
 		}
+		edits := a.editsFor(u.actor())
+		edits.link.Lock()
+		defer edits.link.Unlock()
 		a.linkMu.Lock()
 		defer a.linkMu.Unlock()
 		if u.ID == guestID && !a.members.guestsAllowed() {
@@ -159,7 +173,7 @@ func (a *App) localPost(r *http.Request, u profile, session, path string) (objec
 			clip.Close()
 			return nil, 403, online.ErrNotSigned
 		}
-		return object{"path": a.browsers.AddFrom(u.ID, session, in.Tab, provider, clip)}, 200, nil
+		return object{"path": a.browsers.AddFrom(u.ID, session, in.Tab, streamProvider(musicIdentity(u.actor()), provider), clip)}, 200, nil
 	}
 	return nil, 404, player.ErrInvalid
 }

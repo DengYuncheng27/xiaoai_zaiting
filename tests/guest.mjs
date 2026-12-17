@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import {checkProfiles} from './profiles.mjs'
 
 // Use a second browser context so a remembered admin login cannot mask a
 // broken first visit. The caller owns a loopback-only test household.
-export async function checkGuestAccess(browser,admin,origin,root){
+export async function checkGuestAccess(browser,admin,origin,root,demo){
  const guest=await browser.newPage({viewport:{width:360,height:740},locale:'zh-CN',reducedMotion:'reduce',serviceWorkers:'block'})
  const errors=[]
  guest.on('pageerror',err=>errors.push(err.message))
@@ -30,6 +31,7 @@ export async function checkGuestAccess(browser,admin,origin,root){
   assert.equal(await toggle.isChecked(),true)
   assert.equal(await admin.locator('#invite').isVisible(),false)
   await admin.screenshot({path:root+'/access-admin.png'})
+  await checkProfiles(browser,origin,root,demo)
   await guest.reload()
   await guest.locator('#library .link-library').waitFor()
   await guest.locator('#dock.idle .mini-now').click()
@@ -38,9 +40,35 @@ export async function checkGuestAccess(browser,admin,origin,root){
   await settings(guest).click()
   assert.equal(await guest.locator('#invite,[data-link=out],[data-link=music],#guest-access,[data-speaker]').count(),0)
   await guest.screenshot({path:root+'/access-guest.png'})
+  await guest.locator('#sheet [data-do=diagnostics]').click()
+  await guest.locator('#trace-empty').filter({hasText:'这个网页'}).waitFor()
+  await guest.locator('#sheet #back').click()
+  await guest.locator('#sheet [data-link=login]').waitFor()
   await guest.locator('[data-link=login]').click()
   await guest.locator('input[name=name]').fill('本地测试')
-  await guest.locator('input[name=password]').fill('not-a-real-test-account')
+  const password=guest.locator('input[name=password]')
+  const login=guest.locator('button[type=submit]')
+  const message=guest.locator('#sheet [role=alert]')
+  await password.fill('abc')
+  await login.click()
+  await message.filter({hasText:'至少需要 8 个字符'}).waitFor()
+  await guest.getByRole('button',{name:'显示密码'}).click()
+  assert.equal(await password.getAttribute('type'),'text')
+  await guest.getByRole('button',{name:'隐藏密码'}).click()
+  assert.equal(await password.getAttribute('type'),'password')
+  await password.fill('invalid-password')
+  await login.click()
+  await message.filter({hasText:'成员名或密码不正确'}).waitFor()
+  assert.equal(await guest.locator('input[name=name]').inputValue(),'本地测试')
+  assert.equal(await password.inputValue(),'invalid-password')
+  assert.ok(await login.isEnabled())
+  await guest.screenshot({path:root+'/login-wrong.png'})
+  await guest.route(origin+'/api/session',r=>r.fulfill({status:401,json:{error:'未登录'}}),{times:1})
+  await password.fill('invalid-retry')
+  await password.press('Enter')
+  await message.filter({hasText:'成员名或密码不正确'}).waitFor()
+  assert.equal(await password.inputValue(),'invalid-retry')
+  await password.fill('not-a-real-test-account')
   await guest.locator('button[type=submit]').click()
   await guest.locator('#sheet').waitFor({state:'hidden'})
   await settings(guest).click()

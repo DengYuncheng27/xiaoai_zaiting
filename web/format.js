@@ -8,11 +8,19 @@ export function clock(p,elapsed=0){
  return d?Math.min(t,d):t
 }
 export const standalone=d=>['airplay','dlna'].includes(d?.output||d?.kind)
+function outputHost(d){
+ return (!standalone(d)&&d.computer)||({mac:'Mac',windows:'Windows',airplay:'AirPlay',dlna:'DLNA'})[d.output||d.kind]
+}
+export const reconnectBluetooth=d=>'请在「'+outputHost(d)+'」上重新连接蓝牙音箱，并确认在听接收端正在运行。'
 export function outputLabel(d){
  const kind=d.output||d.kind
- const host=(!standalone(d)&&d.computer)||({mac:'Mac',windows:'Windows',airplay:'AirPlay',dlna:'DLNA'})[kind]
+ const host=outputHost(d)
  const label={usb:'USB 音响',builtin:'内置扬声器',hdmi:'HDMI',headphones:'耳机',bluetooth:'蓝牙',audio:'音频输出',airplay:'单独播放',dlna:'单独播放'}
- return host+' · '+(d.offline||d.online===false?'已离线':label[d.bus||kind]||(kind==='mac'?'内置扬声器':'有线音响'))
+ if(d.offline||d.online===false){
+  const bus=d.bus==='bluetooth'?'蓝牙':d.bus==='usb'?'USB ':''
+  return host+' · '+bus+'已离线'
+ }
+ return host+' · '+(label[d.bus||kind]||(kind==='mac'?'内置扬声器':'有线音响'))
 }
 export function voiceLabel(room,demo){
  if(room?.members)return room.members.length+' 台音箱 · '+(demo?'静音体验':room.members.some(id=>id.startsWith('out-'))?'同步播放':'妙播')

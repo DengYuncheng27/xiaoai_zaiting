@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Optional, host-side sender. Only accepts MP3 bytes and opaque room IDs.
 //! A container's private address cannot receive the speakers' reverse connections.
-use crate::audio::{Music, Track, DELAY_MS};
+#[cfg(feature = "desktop-lab")]
+use crate::audio::DELAY_MS;
+use crate::audio::{Music, Track};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use cozyting_core::{
     discovery,
@@ -25,6 +27,8 @@ pub mod lab;
 type Devices = BTreeMap<String, Ipv4Addr>;
 type Result<T> = std::result::Result<T, u16>;
 const MAX_BODY: usize = 32 << 20;
+const SOLO_DELAY_MS: u64 = 150;
+const HOLD: Duration = Duration::from_secs(120);
 const TTL: Duration = Duration::from_secs(25);
 const RESUME_WINDOW: Duration = Duration::from_secs(45);
 
@@ -233,6 +237,7 @@ struct Active {
     cast: CastSession,
     music: Music,
     touched: Instant,
+    paused: bool,
 }
 impl Drop for Active {
     fn drop(&mut self) {
@@ -242,7 +247,7 @@ impl Drop for Active {
 impl Active {
     fn start(key: &str, members: Devices, track: Track) -> Result<Self> {
         let mut cfg = CastConfig {
-            playback_delay_us: DELAY_MS as i64 * 1000,
+            playback_delay_us: track.delay_ms as i64 * 1000,
             ..Default::default()
         };
         cfg.identity.source_name = "在听".into();
@@ -272,6 +277,7 @@ impl Active {
             cast,
             music,
             touched: Instant::now(),
+            paused: false,
         })
     }
 
@@ -287,6 +293,36 @@ impl Active {
         result?;
         self.members = members;
         self.status()
+    }
+
+    // OH1P can drop the whole connection on native PAUSE. Instead freeze
+    // the decoder cursor and preserve the receiver clock with silent AAC.
+    // Wait for a write from the new state, not just an open connection.
+    fn transport(&mut self, pause: bool) -> Result<Value> {
+        if self.members.len() != 1 {
+            return Err(409);
+        }
+        if self.paused == pause {
+            return self.status();
+        }
+        self.music.0.lock().map_err(|_| 502u16)?.hold(pause);
+        let deadline = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < deadline {
+            let first = self.music.0.lock().map_err(|_| 502u16)?.first_after_change;
+            if let Some(first) = first {
+                if self
+                    .cast
+                    .stats()
+                    .iter()
+                    .any(|s| s.error.is_none() && s.last_capture_us.is_some_and(|at| at >= first))
+                {
+                    self.paused = pause;
+                    return self.status();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        Err(502)
     }
 
     fn status(&mut self) -> Result<Value> {
@@ -328,7 +364,7 @@ impl Active {
             .map(|(_, t)| t - cozyting_core::clock::now_us());
         self.touched = Instant::now();
         Ok(
-            json!({"elapsed":track.elapsed_ms(),"startInUs":origin,"done":track.done(),"levels":levels,"frames":frames,
+            json!({"paused":self.paused,"elapsed":track.elapsed_ms(),"startInUs":origin,"done":track.done(),"levels":levels,"frames":frames,
                 "members":self.members.keys().collect::<Vec<_>>()}),
         )
     }
@@ -397,15 +433,31 @@ impl Bridge {
         Ok(&self.cached.as_ref().unwrap().1)
     }
 
-    fn handle(&mut self, req: &mut Request) -> Result<Value> {
-        if req.method() == &Method::Get && req.url() == "/v1/devices" {
+    fn expire(&mut self) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|s| s.touched.elapsed() > if s.paused { HOLD } else { TTL })
+        {
+            self.active.take();
+        }
+    }
+
+    fn handle(&mut self, req: &mut Request, solo: bool) -> Result<Value> {
+        let path = if solo {
+            req.url().strip_prefix("/v1/solo/")
+        } else {
+            req.url().strip_prefix("/v1/")
+        }
+        .ok_or(404u16)?;
+        if req.method() == &Method::Get && path == "devices" {
             return Ok(json!({"devices":self.devices()?.keys().collect::<Vec<_>>()}));
         }
         let key = field(req, "X-Stream").to_string();
         if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(400);
         }
-        if req.method() == &Method::Post && req.url() == "/v1/play" {
+        if req.method() == &Method::Post && path == "play" {
             let n = req
                 .body_length()
                 .filter(|n| *n > 0 && *n <= MAX_BODY)
@@ -419,7 +471,13 @@ impl Bridge {
             };
             let mut bytes = vec![0; n];
             req.as_reader().read_exact(&mut bytes).map_err(|_| 400u16)?;
-            let track = Track::open(bytes).map_err(|_| 422u16)?;
+            let mut track = Track::open(bytes).map_err(|_| 422u16)?;
+            if solo {
+                if members.len() != 1 {
+                    return Err(409);
+                }
+                track.delay_ms = SOLO_DELAY_MS;
+            }
             if let Some(a) = self
                 .active
                 .as_mut()
@@ -428,6 +486,7 @@ impl Bridge {
                 // Keep one clock and one connection per speaker across skips and seeks.
                 *a.music.0.lock().map_err(|_| 502u16)? = track;
                 a.key = key.clone();
+                a.paused = false;
             } else {
                 self.active.take();
                 self.stopped = None;
@@ -440,7 +499,7 @@ impl Bridge {
             }
             return result;
         }
-        if req.method() == &Method::Post && req.url() == "/v1/members" {
+        if req.method() == &Method::Post && !solo && path == "members" {
             if self
                 .active
                 .as_ref()
@@ -460,16 +519,30 @@ impl Bridge {
             .as_mut()
             .filter(|a| a.key == key)
             .ok_or(404u16)?;
-        match (req.method(), req.url()) {
-            (&Method::Get, "/v1/status") => a.status(),
-            (&Method::Post, "/v1/stop") => {
+        match (req.method(), path) {
+            (&Method::Get, "status") => a.status(),
+            (&Method::Post, "pause" | "resume") if solo => {
+                let result = a.transport(path == "pause");
+                if result.is_err() {
+                    // Dropping this exact session also stops the decoder. A
+                    // pause can then commit its saved position; a resume must
+                    // reopen from the saved frame, never leave two casts.
+                    if a.cast.is_running() {
+                        self.stopped = Some((Instant::now(), a.members.clone()));
+                    }
+                    self.active.take();
+                    return Err(404);
+                }
+                result
+            }
+            (&Method::Post, "stop") => {
                 if a.cast.is_running() {
                     self.stopped = Some((Instant::now(), a.members.clone()));
                 }
                 self.active.take();
                 Ok(json!({}))
             }
-            (&Method::Post, "/v1/volume") => {
+            (&Method::Post, "volume") => {
                 let v = field(req, "X-Volume")
                     .parse::<u8>()
                     .ok()
@@ -524,28 +597,44 @@ pub fn serve() -> std::result::Result<(), Box<dyn std::error::Error + Send + Syn
         writeln!(std::io::stdout(), "{bound}")?;
         std::io::stdout().flush()?;
     }
-    let mut bridge = Bridge {
+    let create = || Bridge {
         local,
         cached: None,
         stopped: None,
         active: None,
     };
+    let (mut bridge, mut solo) = (create(), create());
     eprintln!("在听 · 妙播发送端已启动（本机端口 {bound}）");
     loop {
-        if bridge
-            .active
-            .as_ref()
-            .is_some_and(|s| s.touched.elapsed() > TTL)
-        {
-            bridge.active.take();
-        }
+        bridge.expire();
+        solo.expire();
         let Some(mut req) = server.recv_timeout(Duration::from_millis(500))? else {
             continue;
         };
         let result = if field(&req, "Authorization") != authorization {
             Err(403)
         } else {
-            bridge.handle(&mut req)
+            let single = req.url().starts_with("/v1/solo/");
+            let (here, other) = if single {
+                (&mut solo, &mut bridge)
+            } else {
+                (&mut bridge, &mut solo)
+            };
+            let overlap = req.method() == &Method::Post
+                && matches!(req.url(), "/v1/solo/play" | "/v1/play" | "/v1/members")
+                && other.active.as_ref().is_some_and(|a| {
+                    field(&req, "X-Members")
+                        .split(',')
+                        .any(|id| a.members.contains_key(id))
+                });
+            if overlap && other.active.as_ref().is_some_and(|a| !a.paused) {
+                Err(409)
+            } else {
+                if overlap {
+                    other.active.take();
+                }
+                here.handle(&mut req, single)
+            }
         };
         let (code, body) = match result {
             Ok(value) => (200, value),

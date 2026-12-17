@@ -4,12 +4,60 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"zaiting/internal/media"
 	"zaiting/internal/music"
 	"zaiting/internal/player"
 	"zaiting/internal/store"
 )
+
+func TestVoiceDiagnosticsSharedWithoutAccountAccess(t *testing.T) {
+	a, err := New(Config{Origin: origin, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := a.members.signin(keys{Name: "Owner", Password: "test-password", Setup: a.members.code}, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := cookieName + "=" + token
+	for path, body := range map[string]string{"guest-access": `{"enabled":true}`, "members": `{"name":"Member","password":"test-password"}`} {
+		if r := request(t, a, path, body, admin); r.Code != 200 {
+			t.Fatal(r.Body)
+		}
+	}
+	member, err := a.members.signin(keys{Name: "Member", Password: "test-password"}, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := speaker{ID: "living", Voice: true}
+	room, err := player.Open(a.lib, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.speakers = []speaker{d}
+	a.players[d.ID] = room
+	command, err := player.InterpretVoice("播放七里香")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.voiceAction(t.Context(), d, room, a.members.adminID(), heard{action: command, stamp: time.Now().UnixMilli()}); err == nil {
+		t.Fatal("missing account")
+	}
+	for _, cookie := range []string{"", cookieName + "=" + member, admin} {
+		s := request(t, a, "state", "", cookie).Body.String()
+		r := request(t, a, "diagnostics?room=living", "", cookie)
+		body := r.Body.String()
+		if !strings.Contains(s, `"heard":"播放七里香"`) || strings.Contains(s, `"steps"`) || r.Code != 200 || !strings.Contains(body, "连接一个音乐平台") || !strings.Contains(body, "播放七里香") || strings.Contains(body, a.members.adminID()) {
+			t.Fatal("missing shared failure or exposed account", r.Code, body)
+		}
+	}
+	request(t, a, "guest-access", `{"enabled":false}`, admin)
+	if r := request(t, a, "diagnostics?room=living", "", ""); r.Code != 401 || strings.Contains(request(t, a, "state", "", "").Body.String(), "七里香") {
+		t.Fatal("guest access was not revoked")
+	}
+}
 
 func TestGuestAccess(t *testing.T) {
 	cfg := Config{Origin: origin, Dir: t.TempDir()}

@@ -22,6 +22,8 @@ func (r *Room) pauseAtEnd(ctx context.Context) error {
 const (
 	replyWindow = 5 * time.Second
 	replyWait   = 1800 * time.Millisecond
+	replyLead   = 1500 * time.Millisecond
+	volumeLead  = 3 * time.Second
 )
 
 // SpeakerVolume records only the timing of a native volume adjustment. It
@@ -30,18 +32,18 @@ func (r *Room) SpeakerVolume(ctx context.Context, at time.Time) {
 	r.op.Lock()
 	defer r.op.Unlock()
 	if ctx.Err() == nil {
-		r.expectReply(at)
+		r.expectReply(at, volumeLead)
 	}
 }
 
-func (r *Room) expectReply(at time.Time) {
+func (r *Room) expectReply(at time.Time, lead time.Duration) {
 	now := r.now()
 	if r.device == nil || r.localClock || r.since.IsZero() || at.Before(r.startedAt) ||
 		now.Sub(at) > replyWindow || now.Before(r.nativeUntil) {
 		return
 	}
 	// A pause already observed well before the utterance belongs to the user.
-	if !r.quietAt.IsZero() && at.Sub(r.quietAt) > 1500*time.Millisecond {
+	if !r.quietAt.IsZero() && at.Sub(r.quietAt) > lead {
 		return
 	}
 	if at.After(now) {
@@ -61,6 +63,7 @@ func (r *Room) freeze(f Feedback, now time.Time) {
 			at = r.replyAt
 		}
 		r.snap.Position = r.positionAt(at)
+		r.quietVolume = r.snap.Volume
 		r.quietAt = now
 	}
 	d := r.snap.Queue.Current.Song.DurationMS
@@ -112,10 +115,22 @@ func (r *Room) interrupted(ctx context.Context, f Feedback, now time.Time) bool 
 	if first {
 		return true
 	}
+	// Xiao AI may stop the stream on wake, well before recognition. If the
+	// level has changed, allow one more conversation poll to catch up. A
+	// level change alone never authorizes a resume.
+	changed := r.quietVolume >= 0 && f.Volume > 0 && f.Volume != r.quietVolume
+	if r.replyAt.IsZero() && changed && !r.localClock && !f.Paused && !f.PanelPaused && now.Sub(r.quietAt) < volumeLead {
+		return true
+	}
+	if !r.replyAt.IsZero() && now.Sub(r.replyAt) < replyWait {
+		return true
+	}
+	// Only a volume command can have this longer lead. Require independent
+	// evidence before associating it with an earlier interruption.
+	if r.replyAt.Sub(r.quietAt) > replyLead && (!changed || f.PanelPaused) {
+		r.replyAt = time.Time{}
+	}
 	if !r.replyAt.IsZero() {
-		if now.Sub(r.replyAt) < replyWait {
-			return true
-		}
 		s := r.Status()
 		r.working("resume")
 		c := r.startTrace(ctx, s.Current.Owner, "小爱语音", Action{Kind: "resume"})

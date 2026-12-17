@@ -1,5 +1,6 @@
 // Package diagnostic records a short, bounded timeline of playback events.
-// No transcript, credential, device ID, signed URL or audio is stored here.
+// Only recognized music commands may carry speech text, never audio,
+// assistant replies, credentials, device IDs or signed URLs.
 package diagnostic
 
 import (
@@ -23,6 +24,7 @@ type Run struct {
 	ID     uint64 `json:"id"`
 	When   int64  `json:"when"`
 	Origin string `json:"origin"`
+	Heard  string `json:"heard,omitempty"`
 	Action string `json:"action"`
 	Title  string `json:"title,omitempty"`
 	Artist string `json:"artist,omitempty"`
@@ -38,6 +40,27 @@ type Log struct {
 	serial uint64
 	runs   []*Run
 }
+
+// VoiceSummary is the small part sent in state updates. Keep it tied to
+// the log's lifetime so the shortcut cannot outlive the playback trace.
+type VoiceSummary struct {
+	ID    uint64 `json:"id"`
+	When  int64  `json:"when"`
+	Heard string `json:"heard"`
+	State string `json:"state"`
+}
+
+func (l *Log) LatestVoice() *VoiceSummary {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.runs {
+		if r.Heard != "" {
+			return &VoiceSummary{ID: r.ID, When: r.When, Heard: r.Heard, State: r.State}
+		}
+	}
+	return nil
+}
+
 type active struct {
 	log *Log
 	run *Run
@@ -67,6 +90,23 @@ func update(ctx context.Context, fn func(*Run)) {
 }
 func Song(ctx context.Context, title, artist string) {
 	update(ctx, func(r *Run) { r.Title = title; r.Artist = artist })
+}
+
+// Include the delay before the room saw the command in the first node
+// and replay clock. This is Xiaomi's recognition time, not microphone audio.
+func Heard(ctx context.Context, phrase string, lag time.Duration) {
+	update(ctx, func(r *Run) {
+		if r.Origin == "小爱语音" && r.Heard == "" && len(r.Steps) == 1 {
+			r.Heard = phrase
+			r.start = r.start.Add(-max(lag, 0))
+			r.When = r.start.UnixMilli()
+		}
+	})
+}
+
+// Mark the failed operation before speaker cleanup can add another step.
+func FailStep(ctx context.Context) {
+	update(ctx, func(r *Run) { r.Steps[len(r.Steps)-1].State = "error" })
 }
 func (r *Run) closeStep(state string) {
 	r.MS = time.Since(r.start).Milliseconds()
@@ -99,7 +139,11 @@ func End(ctx context.Context, problem string) {
 		if problem != "" {
 			r.State = "error"
 		}
-		r.closeStep(r.State)
+		if problem != "" && slices.ContainsFunc(r.Steps, func(s Step) bool { return s.State == "error" }) {
+			r.closeStep("ok")
+		} else {
+			r.closeStep(r.State)
+		}
 	})
 }
 
@@ -115,7 +159,8 @@ func (l *Log) List(member string, admin bool) []Run {
 	defer l.mu.Unlock()
 	result := make([]Run, 0, len(l.runs))
 	for _, it := range l.runs {
-		if !admin && it.owner != member {
+		shared := it.Origin == "小爱语音" || it.Origin == "音箱状态" || it.Origin == "自动续播"
+		if !admin && it.owner != member && !shared {
 			continue
 		}
 		r := *it

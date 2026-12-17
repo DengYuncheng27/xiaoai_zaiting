@@ -2,6 +2,7 @@ import {api} from './ui.js'
 import {modes} from './modes.js'
 import {blank,change,collection,extend,upgrade,autoNext,cycling,canGoBack,mixing,tuneMix,refill} from './local-queue.js'
 import {BrowserTrace} from './trace.js'
+import {primary,platforms,currentChanged} from './platforms.js'
 
 // Audio, queue and time belong to this tab. Only the short-lived access path
 // is assigned to audio.src. It is never written into the saved queue.
@@ -13,7 +14,7 @@ export class LocalPlayer{
  trace=new BrowserTrace()
  tab=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('')
  q=blank()
- recent=[]
+ histories={}
  at=0
  busy=''
  problem=''
@@ -25,18 +26,27 @@ export class LocalPlayer{
  constructor(state,paint){
   this.paint=paint
   this.demo=state.demo
-  this.key='zaiting:local:'+state.user.id+':'+(state.music.linked_ms||0)
+  this.state=state
+  this.key='zaiting:local:'+state.user.id+':queue'
   const audio=this.audio=new Audio()
   audio.preload='auto'
   try{audio.volume=.55}catch{}
   this.canSetVolume=Math.abs(audio.volume-.55)<.01
   try{
-   const saved=JSON.parse(sessionStorage.getItem(this.key))
+   const oldKey='zaiting:local:'+state.user.id+':'+(state.music.linked_ms||0)
+   const saved=JSON.parse(sessionStorage.getItem(this.key)||(!state.profile||state.profile.id==='home'?sessionStorage.getItem(oldKey):null))
    if(saved?.q?.current?.song && Array.isArray(saved.q.next)&&Array.isArray(saved.q.history)){
     this.q=upgrade(saved.q)
     this.at=saved.at||0
     this.ended=!!saved.ended
-    this.recent=saved.recent||[]
+    this.histories=saved.histories||{home:saved.recent||[]}
+    if(!saved.histories){
+     for(const it of [this.q.current,...this.q.history,...this.q.next,...this.q.base]){
+      Object.assign(it,this.binding(it.song.provider))
+     }
+     if(this.q.dailyFor)this.q.dailyFor=this.binding()
+     sessionStorage.removeItem(oldKey)
+    }
     audio.volume=saved.volume??.55
    }
   }catch{}
@@ -76,6 +86,34 @@ export class LocalPlayer{
   this.onHide=()=>this.save()
   window.addEventListener('pagehide',this.onHide)
  }
+ get owner(){return this.state.profile?.id||'home'}
+ get recent(){return this.histories[this.owner]||[]}
+ binding(platform){
+  const account=platform?platforms(this.state).find(p=>p.id===platform):primary(this.state)
+  return {owner:this.owner,provider:account?.id||platform||'',linked_ms:account?.linked_ms||0}
+ }
+ sync(state){
+  const prev=this.state
+  this.state=state
+  if(prev.profile?.id!==state.profile?.id){
+   this.trace=new BrowserTrace()
+   return
+  }
+  // A deliberate account replacement revokes this identity's current
+  // clip. Switching the active library never touches the audio element.
+  if(!platforms(prev).some(p=>currentChanged(prev,state,{provider:p.id})))return
+  this.histories[this.owner]=this.recent.filter(song=>!currentChanged(prev,state,song))
+  if(this.q.current.owner===this.owner&&currentChanged(prev,state,this.q.current.song)){
+   this.audio.pause()
+   this.audio.removeAttribute('src')
+   this.audio.load()
+   this.active=this.buffering=false
+   this.at=0
+   this.requestAt=undefined
+   // Keep the queue. Other listeners' tracks still have valid bindings.
+  }
+  this.save()
+ }
  get player(){
   const q=this.q
   return {
@@ -90,7 +128,7 @@ export class LocalPlayer{
  save(){
   if(this.destroyed)return
   this.lastWrite=Date.now()
-  try{sessionStorage.setItem(this.key,JSON.stringify({q:this.q,recent:this.recent,at:this.at,ended:this.ended,volume:this.audio.volume}))}catch{}
+  try{sessionStorage.setItem(this.key,JSON.stringify({q:this.q,histories:this.histories,at:this.at,ended:this.ended,volume:this.audio.volume}))}catch{}
  }
  dispose(){
   this.destroyed=true
@@ -98,16 +136,20 @@ export class LocalPlayer{
   this.audio.pause();this.audio.removeAttribute('src');this.audio.load()
   try{sessionStorage.removeItem(this.key)}catch{}
  }
- async list(source,query='',provider=''){
-  return api('library?'+new URLSearchParams({source,query,provider}))
+ async list(source,query='',binding=this.binding()){
+  const {owner,provider,linked_ms}=binding
+  const list=await api('library?'+new URLSearchParams({source,query,provider,linked_ms}),undefined,undefined,owner)
+  return {...list,binding}
  }
- async mix(log,provider){
-  const recent=this.recent.slice(0,50).map(s=>s.id)
-  return (await this.request(log,'mix',{provider,recent})).list
+ async mix(log,binding){
+  const {owner,provider,linked_ms}=binding
+  const recent=(this.histories[owner]||[]).slice(0,50).map(s=>s.id)
+  const {list}=await this.request(log,'mix',{provider,recent,linked_ms},owner)
+  return {...list,binding}
  }
- async request(log,path,body){
+ async request(log,path,body,owner=this.owner){
   try{
-   const data=await api('local/'+path,body)
+   const data=await api('local/'+path,body,undefined,owner)
    log.server(data.steps)
    return data
   }catch(err){
@@ -184,34 +226,37 @@ export class LocalPlayer{
   }
   if(a.kind==='start'){
    log.step('music',this.demo?'读取示例列表':'读取平台列表')
-   const list=a.source==='mix'?await this.mix(log,a.provider):await this.list(a.source,a.query,a.provider)
+   const binding=this.binding(a.provider)
+   const list=a.source==='mix'?await this.mix(log,binding):await this.list(a.source,a.query,binding)
    log.step('input','建立播放队列',(list.songs?.length||0)+' 首')
    const start=!list.mix?.length&&q.mode==='shuffle'&&!a.picked&&!a.value?Math.floor(Math.random()*(list.songs?.length||0)):a.value
    q=collection(list,start,q.mode)
   }else if(['play','only','enqueue'].includes(a.kind)){
    if(!a.song)log.step('music','读取歌曲详情')
-   const song=a.song||(await this.list('song',a.query,a.provider)).songs?.[0]
+   const binding=this.binding(a.song?.provider||a.provider||(a.query?.includes(':')?a.query.split(':')[0]:'netease'))
+   const song=a.song||(await this.list('song',a.query,binding)).songs?.[0]
    if(!song)throw new Error('没有找到歌曲')
    log.song(song)
    if(this.ended&&a.kind==='enqueue')a={...a,kind:'play'}
    if(a.kind!=='enqueue'||!q.current.song.id){
     const age=issued-this.requestAt
-    const correcting=q.current.inserted&&!this.ended&&age>=0&&age<=15000
+    const correcting=q.current.inserted&&q.current.owner===binding.owner&&!this.ended&&age>=0&&age<=15000
     request={correcting:!!correcting}
     a={...a,...request}
    }
-   q=change(q,a,song)
+   q=change(q,{...a,binding},song)
    log.step('input',request?.correcting?'纠正临时点歌':'更新播放队列')
   }else{
    if(a.kind==='mode')log.step('input','切换播放模式',modes[a.query])
    if(a.kind==='next')q=tuneMix(q,this.player.playing&&this.player.position<45000)
    if(a.kind==='next'&&!q.next.length&&mixing(q)&&!cycling(q)){
     log.step('music','接着随便听听')
-    q=refill(q,await this.mix(log,q.base[0].song.provider))
+    const {owner,provider,linked_ms}=q.base[0]
+    q=refill(q,await this.mix(log,{owner,provider,linked_ms}))
    }else{
     if(a.kind==='next'&&!q.next.length&&q.dailyFor&&!cycling(q)){
      log.step('music','衔接每日推荐')
-     q=extend(q,await this.list('daily'))
+     q=extend(q,await this.list('daily','',q.dailyFor))
     }
     q=change(q,a)
    }
@@ -226,7 +271,7 @@ export class LocalPlayer{
    const song=q.current.song
    log.song(song)
    log.step('music',this.demo?'准备静音音频':'请求音频')
-   try{src=(await this.request(log,'prepare',{id:song.id,tab:this.tab})).path;break}
+   try{src=(await this.request(log,'prepare',{id:song.id,tab:this.tab,linked_ms:q.current.linked_ms},q.current.owner)).path;break}
    catch(err){
     if(err.status!==422||!skip||i>=4||!q.next.length)throw err
     log.warn('跳过不可播曲目 · '+err.message)
@@ -254,10 +299,11 @@ export class LocalPlayer{
    if(this.destroyed)return
    if(q!==this.q){
     const song=q.current.song
-    const prior=request?.correcting?this.beforeRequest:this.recent
+    const owner=q.current.owner
+    const prior=request?.correcting?this.beforeRequest:this.histories[owner]||[]
     this.beforeRequest=request?prior:null
     this.requestAt=request?Date.now():undefined
-    this.recent=[song,...prior.filter(s=>s.id!==song.id)].slice(0,50)
+    this.histories[owner]=[song,...prior.filter(s=>s.id!==song.id)].slice(0,50)
    }
    this.q=q;this.at=ms;this.ended=false;this.buffering=false;this.active=true
    this.prepared=Date.now()

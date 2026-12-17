@@ -2,10 +2,9 @@ import {choose} from './choices.js'
 import {$,esc,api,panel,sheet} from './ui.js'
 import {icon,outputIcon} from './icons.js'
 import {voiceLabel} from './format.js'
-import {phases,frame,prettyMS,elapsed} from './flow.js'
+import {phases,frame,prettyMS,elapsed,states,atTime,issueFor} from './flow.js'
 
-const states={pending:'进行中',ok:'已完成',warn:'有重试',pass:'未接管',error:'失败',off:'未经过'}
-const atTime=ts=>new Date(ts).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'})
+const runLabel=r=>r.heard||r.action+(r.title?' · '+r.title:'')
 const runName=r=>atTime(r.when)+'　'+r.action+(r.title?' · '+r.title:'')+'　'+states[r.state]
 function nodes(room,run,groups,demo){
  const names=[run.origin,demo?'示例曲库':'音乐平台',room.local?'读取音频':'推送',room.name]
@@ -32,7 +31,7 @@ function rows(f,run){
  }).join('')
 }
 
-export function diagnostics(rooms,selected,demo=false){
+export function diagnostics(rooms,selected,demo=false,target=null){
  let room=selected
  let timer,raf,request,stopped=false,history=[],run,live=true,cursor=null
  const tabs=rooms.map((d,i)=>'<button data-target="'+i+'">'+icon(outputIcon(d),16)+'<span class="one-line">'+esc(d.name)+'</span></button>').join('')
@@ -40,10 +39,11 @@ export function diagnostics(rooms,selected,demo=false){
   '<button id="follow" title="跟随最新记录">实时</button></div>'+
   '<p class="empty" id="trace-empty">正在读取…</p><div id="trace-main" hidden>'+
   '<button id="past-runs" class="choice-field" aria-haspopup="menu" aria-expanded="false" aria-label="最近的操作"><span></span>'+icon('down',17)+'</button>'+
-  '<section class="flow-box"><div class="trace-heading"><div><strong class="one-line"></strong><small class="one-line"></small></div>'+
+  '<section class="flow-box"><div id="trace-heard" hidden>'+icon('speech',18)+'<span>小爱听到</span><bdi></bdi></div>'+
+  '<div class="trace-heading"><div><strong class="one-line"></strong><small class="one-line"></small></div>'+
   '<b id="outcome"></b></div><div class="flow-nodes"></div>'+
   '<div class="replay-bar"><button id="replay"></button><input id="event-time" aria-label="回看操作过程" type="range" min="0" step="1"><time></time></div></section>'+
-  '<p id="run-issue" hidden></p><ol id="trace-steps"></ol></div>'+
+  '<button id="run-issue" hidden><span></span>'+icon('down',16)+'</button><ol id="trace-steps"></ol></div>'+
   '<div class="trace-foot"></div>',()=>{
    stopped=true;stop();clearTimeout(timer);request?.abort()
    sheet.classList.remove('diagnosis')
@@ -73,8 +73,13 @@ export function diagnostics(rooms,selected,demo=false){
   result.textContent=final+' · '+prettyMS(f.ms)
   result.dataset.state=f.state==='ok'&&retried?'warn':f.state
   flow.innerHTML=nodes(room,run,f.groups,demo)
-  issue.hidden=!f.error
-  issue.textContent=f.error||''
+  const problem=issueFor(f)
+  issue.hidden=!problem
+  if(problem){
+   issue.dataset.row=problem.index
+   issue.dataset.state=f.state==='pass'?'warn':'error'
+   $('span',issue).textContent=problem.label+' · '+problem.detail
+  }
   list.innerHTML=rows(f,run)
   slider.value=f.ms
   slider.style.setProperty('--progress',(run.ms?f.ms/run.ms*100:100)+'%')
@@ -96,16 +101,21 @@ export function diagnostics(rooms,selected,demo=false){
   }
   $('span',menu).textContent=runName(run)
   menu.setAttribute('aria-label','最近的操作，'+runName(run))
+  $('#trace-heard').hidden=!run.heard
+  $('#trace-heard bdi').textContent=run.heard||''
   title.textContent=run.title||run.action
   by.textContent=[...new Set([run.artist,run.title?run.action:'',run.origin].filter(Boolean))].join(' · ')
   slider.max=Math.max(1,run.ms)
   play.disabled=slider.disabled=run.state==='pending'||!run.ms
   labelPlay();draw()
  }
- function reset(){
+ function reset(pin=null){
   stop();clearTimeout(timer);request?.abort()
+  target=pin
   cursor=null;live=true;showMode()
   for(const b of sheet.querySelectorAll('[data-target]'))b.setAttribute('aria-pressed',String(rooms[+b.dataset.target]===room))
+  const active=$('.trace-targets [aria-pressed=true]')
+  if(active)active.parentElement.scrollLeft=active.offsetLeft-active.parentElement.offsetLeft
   const label=room.local?'当前标签页':room.output?voiceLabel(room,demo):[room.hardware,voiceLabel(room,demo)].filter(Boolean).join(' · ')
   $('.trace-foot').textContent=label+'　仅保留最近 12 次操作，回看不会出声。'
   body.hidden=true;empty.hidden=false;empty.textContent='正在读取…'
@@ -118,7 +128,15 @@ export function diagnostics(rooms,selected,demo=false){
   try{
    const items=room.local?room.trace.read():(await api('diagnostics?room='+encodeURIComponent(room.id),undefined,signal)).runs
    if(stopped||signal.aborted||!live)return
-   if(!history.length||history[0].id!==items[0]?.id||history[0].state==='pending'||items[0]?.state==='pending'||body.hidden){
+   if(target){
+    // Another user may already have changed playback. Follow just this
+    // request up to its final state, even across a newer web operation.
+    history=items
+    const item=history.find(r=>r.id===target.id&&r.when===target.when)
+    show(item)
+    if(!item)empty.textContent='这条记录已过期，点「回到实时」查看最新操作。'
+    if(item?.state!=='pending')freeze()
+   }else if(!history.length||history[0].id!==items[0]?.id||history[0]?.when!==items[0]?.when||history[0].state==='pending'||items[0]?.state==='pending'||body.hidden){
     history=items
     show(history[0])
    }
@@ -137,10 +155,10 @@ export function diagnostics(rooms,selected,demo=false){
   const b=e.target.closest('[data-target]')
   if(b){room=rooms[+b.dataset.target];reset()}
  }
- follow.onclick=reset
- menu.onclick=()=>choose(menu,history.map(r=>({key:String(r.id),label:r.action+(r.title?' · '+r.title:''),hint:atTime(r.when)+' · '+r.origin+' · '+states[r.state]})),String(run.id),id=>{
+ follow.onclick=()=>reset()
+ menu.onclick=()=>choose(menu,history.map(r=>({key:String(r.id),label:runLabel(r),hint:atTime(r.when)+' · '+r.origin+' · '+states[r.state]})),String(run.id),id=>{
   const item=history.find(r=>r.id===+id)
-  if(!item||item.state==='pending'){reset();return}
+  if(!item||item.state==='pending'){reset(item);return}
   freeze();cursor=null;show(item)
  },{wide:true})
  slider.oninput=()=>{
@@ -165,7 +183,7 @@ export function diagnostics(rooms,selected,demo=false){
   }
   cursor=from;raf=requestAnimationFrame(tick);labelPlay()
  }
- flow.onclick=e=>{
+ flow.onclick=issue.onclick=e=>{
   const b=e.target.closest('[data-row]')
   if(!b)return
   const li=list.children[+b.dataset.row]
@@ -173,5 +191,5 @@ export function diagnostics(rooms,selected,demo=false){
   li.scrollIntoView({block:'nearest'})
   li.classList.add('highlight')
  }
- reset()
+ reset(target)
 }

@@ -36,6 +36,13 @@ small{font-size:13px}
 .full{width:100%}
 .warn{font-size:14px;color:#b23626}
 .warn:empty{display:none}
+.login-password{display:grid;gap:7px}
+.login-password>div{position:relative}
+.login-password input[name=password]{width:100%;padding-right:62px}
+.login-password [data-reveal]{position:absolute;right:3px;top:3px;padding:0 12px;color:var(--accent);font-size:14px;font-weight:600}
+.login-password small{font-size:13px;line-height:1.5}
+form[data-login] input[aria-invalid=true]{border-color:#b23626}
+form[data-login] .warn:not(:empty){border-radius:10px;background:#fff1e9;padding:10px 12px;line-height:1.5}
 .welcome,.loading{min-height:100vh;min-height:100dvh;display:grid;place-items:center;align-content:center;gap:18px;padding:24px 16px;background:radial-gradient(ellipse at 73% 26%,#fbe6db88,transparent 55%),var(--paper)}
 .welcome-box{width:min(422px,100%);background:var(--card);padding:38px 38px 34px;position:relative;overflow:hidden;border-radius:30px;box-shadow:0 20px 75px #553c2710,0 3px 6px #281f1505}
 .welcome{grid-template-columns:1fr}

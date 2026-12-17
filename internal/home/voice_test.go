@@ -1,10 +1,48 @@
 package home
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 	"zaiting/internal/xiaomi"
 )
+
+func TestRecentVoiceShortcut(t *testing.T) {
+	a, err := New(Config{Demo: true, Origin: origin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	v := cursor{initialised: true}
+	phrase := "小爱同学，播放邓紫棋的泡沫"
+	turns := v.take([]xiaomi.Record{{RequestID: "never-show-this", Time: now.UnixMilli(), Query: phrase}}, now)
+	d := a.speakers[0]
+	room := a.room(d.ID)
+	if len(turns) != 1 {
+		t.Fatal(turns)
+	}
+	if err := a.voiceAction(t.Context(), d, room, "admin", turns[0]); err != nil {
+		t.Fatal(err)
+	}
+	body := request(t, a, "state", "", "").Body.String()
+	var res struct{ Rooms []view }
+	if err := json.Unmarshal([]byte(body), &res); err != nil {
+		t.Fatal(err)
+	}
+	last := res.Rooms[0].LatestVoice
+	if last == nil || last.Heard != phrase || last.State != "ok" || res.Rooms[1].LatestVoice != nil || strings.Contains(body, "never-show-this") {
+		t.Fatal(body)
+	}
+	history := room.Diagnostics("visitor", false)
+	if len(history) != 1 || history[0].ID != last.ID || history[0].Title != "泡沫" || history[0].Heard != phrase {
+		t.Fatal(history)
+	}
+	q, _ := json.Marshal(room.Snapshot())
+	if strings.Contains(string(q), phrase) {
+		t.Fatal("utterance persisted in queue")
+	}
+}
 
 func TestVoiceDoesNotReplay(t *testing.T) {
 	t0 := time.Unix(20000000, 0)
@@ -102,6 +140,7 @@ func TestDemoActionAPI(t *testing.T) {
 		{"library?source=liked", "", 200},
 		{"action", `{"kind":"speak","query":"小爱同学，播放邓紫棋的泡沫","room":"living"}`, 200},
 		{"action", `{"kind":"play","room":"study","owner":"someone","query":"2"}`, 400},
+		{"action", `{"kind":"play","room":"study","heard":"pretend","query":"2"}`, 400},
 		{"action", `{"kind":"play","room":"study","url":"https://example.org"}`, 400},
 		{"action", `{"kind":"seek","room":"living","value":131000}`, 200},
 		{"music/start", "{}", 403},

@@ -19,12 +19,14 @@ func (q Queue) mixProvider() string {
 	return music.NetEase
 }
 
-// Reuse this output's bounded recent history, including requests made
-// through the speaker, without returning anybody's history to another user.
+// A roommate's recent plays on this output must not tune this station.
 func (r *Room) newMix(ctx context.Context, member, provider string) (music.Collection, error) {
 	r.mu.RLock()
 	var ids []string
 	for _, it := range r.recent {
+		if it.Owner != member {
+			continue
+		}
 		ids = append(ids, it.Song.ID)
 		if len(ids) == maxHistory {
 			break
@@ -38,9 +40,15 @@ func (r *Room) newMix(ctx context.Context, member, provider string) (music.Colle
 // user's chosen rotation. Retain back navigation, not old rotation slots.
 func (r *Room) refill(ctx context.Context, q *Queue) error {
 	first := q.Base[0]
+	if err := music.CheckBinding(r.lib, first.Owner, first.Song.Source, first.LinkedMS); err != nil {
+		return err
+	}
 	list, err := r.newMix(ctx, first.Owner, first.Song.Source)
 	if err != nil {
 		return err
+	}
+	if first.LinkedMS != 0 && len(list.Songs) > 0 && list.Songs[0].LinkedMS != first.LinkedMS {
+		return music.ErrBinding
 	}
 	if len(list.Songs) == 1 && q.Current.Song.ID == list.Songs[0].ID {
 		return ErrEnd

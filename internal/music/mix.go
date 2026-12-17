@@ -40,6 +40,7 @@ func Mix(ctx context.Context, lib Library, member, platform string, recent []str
 	var provider Provider
 	var stamp int64
 	if services, ok := lib.(*Services); ok {
+		services = services.For(member)
 		if platform == "" {
 			platform = services.Default()
 		}
@@ -121,7 +122,12 @@ func Mix(ctx context.Context, lib Library, member, platform string, recent []str
 		if it.Fresh {
 			fresh++
 		}
-		c.Songs = append(c.Songs, it.song)
+		song := it.song
+		if provider != nil {
+			song.Source = provider.Name()
+		}
+		song.LinkedMS = stamp
+		c.Songs = append(c.Songs, song)
 		c.Mix = append(c.Mix, it.Choice)
 	}
 	diagnostic.Start(ctx, "music", "排好随便听听", fmt.Sprintf("熟歌 %d 首 · 推荐 %d 首", len(c.Songs)-fresh, fresh))

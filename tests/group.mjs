@@ -1,3 +1,4 @@
+import {pickDevice} from './device-picker.mjs'
 import assert from 'node:assert/strict'
 
 // Two remote controls, one ephemeral queue. Only use an isolated demo server.
@@ -139,7 +140,7 @@ export async function checkGroup(ctx,url,root){
   // Start from the second room. Reordering by device list must not change
   // the destination, even when another screen ends playback.
   await menu()
-  await p.locator('[data-choice=study]').click()
+  await pickDevice(p,'study')
   await p.locator('.room[data-output=study]').waitFor()
   await panel()
   assert.equal(await p.locator('#group-list input:checked').inputValue(),'study')

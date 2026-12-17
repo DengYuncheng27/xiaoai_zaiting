@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {pickDevice} from './device-picker.mjs'
 
 // Use only the loopback demo's synthetic catalog. Intercept every command
 // so this test exercises the real menu without touching a paired machine.
@@ -21,8 +22,8 @@ export async function checkOutputs(ctx,url,root){
   state.rooms[3].bus='builtin'
   state.rooms[3].computer='Mac <书房>'
   const catalog=state.rooms.filter(r=>r.output).map(r=>({id:r.id,kind:r.output,name:r.name,bus:r.bus,added:true,online:true,offset:0}))
-  catalog.push({id:'out-bt',kind:'windows',name:'客厅蓝牙音响',bus:'bluetooth',added:false,online:true},
-   {id:'out-air',kind:'airplay',name:'AirPlay',bus:'airplay',added:false,online:true,mirror:'living'})
+  const bt={id:'out-bt',kind:'windows',name:'客厅音响',computer:'电脑 <书房>',bus:'bluetooth',added:false,online:true}
+  catalog.push({id:'out-air',kind:'airplay',name:'AirPlay',bus:'airplay',added:false,online:true,mirror:'living'})
   let last
   const beats=[]
   await p.route('**/api/calibration',route=>{
@@ -39,7 +40,7 @@ export async function checkOutputs(ctx,url,root){
    if(edit.offset!=null)d.offset=edit.offset
    let item=state.rooms.find(r=>r.id===d.id)
    if(!item){item=computer(d.id,d.name,d.kind);state.rooms.push(item)}
-   Object.assign(item,{bus:d.bus,offset:d.offset,name:d.name})
+   Object.assign(item,{bus:d.bus,offset:d.offset,name:d.name,computer:d.computer,offline:!d.online})
    if(d.hidden)state.rooms=state.rooms.filter(r=>r.id!==d.id)
    return r.fulfill({json:state})
   })
@@ -55,12 +56,14 @@ export async function checkOutputs(ctx,url,root){
    return r.fulfill({json:state})
   })
   const tap=kind=>p.locator('[data-do="'+kind+'"]:visible').first().click()
-  const pick=id=>p.locator('[data-choice="'+id+'"]').click()
+  const pick=id=>pickDevice(p,id)
   await p.goto(url)
   await p.locator('.room[data-output="living"]').waitFor()
   await tap('devices')
   const menu=p.locator('#choice-popup')
-  assert.equal(await menu.locator('button').count(),7)
+  assert.equal(await menu.locator('[data-choice]').count(),7)
+  assert.ok(await menu.locator('[data-choice=out-usb]').isHidden())
+  await menu.locator('[data-fold=other]').click()
   assert.match(await menu.innerText(),/Windows · USB 音响/)
   assert.match(await menu.innerText(),/此浏览器/)
   assert.match(await menu.innerText(),/跨设备播放可能有延迟/)
@@ -75,7 +78,7 @@ export async function checkOutputs(ctx,url,root){
   await tap('settings')
   await p.locator('#sheet [data-speaker]').first().waitFor()
   assert.equal(await p.locator('#sheet [data-speaker]').count(),2)
-  assert.match(await p.locator('#sheet').innerText(),/电脑扬声器/)
+  assert.equal(await p.locator('#sheet [data-manage]').count(),1)
   await p.keyboard.press('Escape')
   await p.setViewportSize({width:350,height:720})
   await tap('devices')
@@ -89,14 +92,36 @@ export async function checkOutputs(ctx,url,root){
   await p.locator('input[name=computer]').waitFor()
   await fit()
   await p.locator('#back').click()
+  const filter=p.locator('#outputs [data-filter=bluetooth]')
+  await filter.click()
+  assert.match(await p.locator('#outputs').innerText(),/暂未发现蓝牙音频设备/)
+  assert.equal(await p.locator('.output-row').count(),0)
+  await fit()
+  catalog.push(bt)
+  await row('out-bt').filter({hasText:'电脑 <书房> · 蓝牙'}).waitFor()
+  assert.equal(await p.locator('.output-row').count(),1)
+  await p.screenshot({path:root+'/outputs-bluetooth.png'})
   await row('out-bt').click()
   await row('out-bt').locator('.pin').waitFor({state:'detached'})
+  await p.locator('#outputs [data-calibrate]').click()
+  assert.equal(await p.locator('#calibration [name=output]').inputValue(),'out-bt')
+  await p.locator('#back').click()
+  assert.equal(await filter.getAttribute('aria-pressed'),'true')
   await row('out-bt').click()
   await p.locator('input[name=alias]').fill('阳台')
+  bt.online=false
+  await p.locator('#edit-output [data-test]:disabled').waitFor()
+  assert.match(await p.locator('.bluetooth-status').textContent(),/电脑 <书房>/)
+  await fit()
+  bt.online=true
+  await p.locator('#edit-output [data-test]:enabled').waitFor()
+  assert.equal(await p.locator('input[name=alias]').inputValue(),'阳台')
   await p.locator('#edit-output .primary').click()
   await row('out-bt').filter({hasText:'阳台'}).click()
   await p.locator('#edit-output [data-hide]').click()
   await row('out-bt').filter({hasText:'恢复'}).waitFor()
+  await p.locator('#outputs [data-filter=all]').click()
+  await p.locator('[data-discover][aria-expanded=false]').click()
   await row('out-air').click()
   await row('out-air').locator('.pin').waitFor({state:'detached'})
   await p.locator('#outputs [data-calibrate]').click()
@@ -113,6 +138,7 @@ export async function checkOutputs(ctx,url,root){
   assert.deepEqual(beats,[{output:'out-usb',reference:'living'},{stop:'beat'}])
   await p.locator('#sheet .close').click()
   await tap('devices')
+  await menu.locator('[data-fold=other]').click()
   assert.match(await menu.innerText(),/AirPlay · 单独播放/)
   assert.ok(await menu.locator('[data-choice=out-air] .beta').evaluate(el=>{
    const badge=el.getBoundingClientRect(),label=el.closest('b').getBoundingClientRect()
@@ -152,10 +178,84 @@ export async function checkOutputs(ctx,url,root){
   state.rooms[2].offline=true
   await p.reload()
   await tap('devices')
-  assert.match(await menu.innerText(),/Windows · 已离线/)
+  await menu.locator('[data-fold=offline]').click()
+  assert.match(await menu.innerText(),/Windows · USB 已离线/)
   await pick('group')
   await p.locator('#group-list label').first().waitFor()
   assert.ok(await p.locator('#group-list input[value=out-usb]').isDisabled())
+  await p.locator('#sheet .close').click()
+  await p.setViewportSize({width:1280,height:820})
+  await tap('devices')
+  await pick('outputs')
+  await filter.click()
+  await row('out-bt').filter({hasText:'恢复'}).click()
+  await row('out-bt').locator('.pin').waitFor({state:'detached'})
+  await p.locator('#sheet .close').click()
+  await tap('devices')
+  await pick('out-bt')
+  await p.locator('.room[data-output="out-bt"]').waitFor()
+  await Promise.all([p.waitForResponse(r=>r.url().endsWith('/api/action')),tap('toggle')])
+  assert.equal(last.room,'out-bt')
+  const selected=state.rooms.find(d=>d.id===bt.id)
+  selected.offline=true
+  selected.player.current.song={}
+  selected.player.playing=false
+  await p.reload()
+  await p.locator('.room[data-output="out-bt"]').waitFor()
+  assert.match(await p.locator('#empty-hint').textContent(),/电脑 <书房>/)
+  assert.equal(await p.locator('#status').textContent(),'蓝牙已离线')
+  assert.ok(await p.locator('#hero [data-do=toggle]').isDisabled())
+  // A new Xiaoai is a room, independent of the receiver discovery list.
+  let syncs=0,finish
+  const pending=new Promise(resolve=>{finish=resolve})
+  await p.route('**/api/mi/sync',async r=>{
+   assert.equal(r.request().method(),'POST')
+   syncs++
+   if(syncs===1){
+    await pending
+    state.rooms.push({...state.rooms[0],id:'new-mi',name:'新音箱',voice:false})
+    return r.fulfill({json:{ok:true,count:3}})
+   }
+   if(syncs===2)return r.fulfill({json:{ok:true,count:0}})
+   return r.fulfill({status:502,json:{error:'同步失败，请检查小米账号状态或重新扫码'}})
+  })
+  const openOutputs=async()=>{
+   await tap('devices')
+   await pick('outputs')
+   await p.locator('#outputs').waitFor()
+  }
+  const sync=p.locator('#outputs [data-sync-mi]')
+  await openOutputs()
+  await fit()
+  await p.screenshot({path:root+'/mi-sync.png'})
+  await filter.click()
+  assert.ok(await sync.isHidden())
+  await p.locator('#outputs [data-filter=all]').click()
+  await sync.click()
+  await sync.filter({hasText:'同步中'}).waitFor()
+  assert.ok(await sync.isDisabled())
+  finish()
+  await p.locator('#toast').filter({hasText:'已同步 3 台小米音箱'}).waitFor()
+  assert.equal(await p.locator('#outputs [data-favorite=new-mi]').count(),1)
+  await sync.click()
+  await p.locator('#toast').filter({hasText:'已保留原列表'}).waitFor()
+  await sync.click()
+  await p.locator('#toast').filter({hasText:'同步失败'}).waitFor()
+  assert.ok(await sync.isEnabled())
+  await p.locator('#sheet .close').click()
+  await tap('devices')
+  assert.equal(await menu.locator('[data-choice=new-mi]').count(),1)
+  state.user.admin=false
+  state.guest=true
+  await p.reload()
+  await openOutputs()
+  await sync.click()
+  await p.getByText(/同步小米音箱需要家庭管理员权限/).waitFor()
+  assert.equal(syncs,3)
+  state.mi=false
+  await p.reload()
+  await openOutputs()
+  assert.equal(await sync.count(),0)
   assert.deepEqual(errors,[])
  }finally{await p.close()}
 }

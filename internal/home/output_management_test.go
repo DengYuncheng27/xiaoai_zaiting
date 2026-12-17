@@ -156,8 +156,11 @@ func TestDeviceLifecycleAndBeat(t *testing.T) {
 	addr := srv.Listener.Addr().String()
 	ids := map[string]string{}
 	sinks := map[string]*beatSink{}
-	for i, bus := range []string{"builtin", "usb", "airplay", "dlna"} {
+	for i, bus := range []string{"builtin", "usb", "bluetooth", "airplay", "dlna"} {
 		ep := output.Endpoint{Key: fmt.Sprintf("%032x", i+1), Bus: bus, Name: bus}
+		if bus == "usb" || bus == "bluetooth" {
+			ep.Name = "同名音箱"
+		}
 		if bus == "airplay" {
 			ep.Mirror = "0123456789abcdef"
 		}
@@ -186,7 +189,7 @@ func TestDeviceLifecycleAndBeat(t *testing.T) {
 		}
 	}
 	devices, err := a.available(t.Context())
-	if err != nil || !slices.Equal(devices, []string{ids["builtin"], ids["usb"]}) {
+	if err != nil || !slices.Equal(devices, []string{ids["builtin"], ids["usb"], ids["bluetooth"]}) {
 		t.Fatal("group eligibility", err, devices)
 	}
 	air, local, usb := ids["airplay"], ids["builtin"], ids["usb"]
@@ -204,6 +207,11 @@ func TestDeviceLifecycleAndBeat(t *testing.T) {
 		}
 		return ack.ID
 	}
+	bt := start(beatRequest{Output: ids["bluetooth"]})
+	if !sinks["bluetooth"].active.Load() || sinks["usb"].active.Load() || sinks["builtin"].active.Load() {
+		t.Fatal("Bluetooth audition must use only the selected endpoint")
+	}
+	check("calibration", beatRequest{Stop: bt}, 200)
 	sid := start(beatRequest{Output: usb, Reference: local})
 	if !sinks["builtin"].active.Load() || !sinks["usb"].active.Load() {
 		t.Fatal("missing beat")

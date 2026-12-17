@@ -34,10 +34,16 @@ func (r *Room) takesPlayback(a Action) bool {
 // validation. Neither means the listener asked for a different song.
 func (r *Room) push(ctx context.Context, s *Snapshot, replace, allowFallback bool) (Delivery, error) {
 	it := s.Queue.Current
+	if err := music.CheckBinding(r.lib, it.Owner, it.Song.Source, it.LinkedMS); err != nil {
+		return Delivery{}, err
+	}
 	d, err := r.device.Push(ctx, it, s.Position, replace)
 	services, ok := r.lib.(*music.Services)
 	if !allowFallback || !ok || err == nil || d.Interrupted || !(d.SourceFailed || unavailableAudio(err)) {
 		return d, err
+	}
+	if e := music.CheckBinding(r.lib, it.Owner, it.Song.Source, it.LinkedMS); e != nil {
+		return d, e
 	}
 	diagnostic.Warn(ctx, music.PlatformLabel(it.Song.ID)+" · 原音频不可用")
 	// A paused song must retain its identity and exact time base.
@@ -48,6 +54,10 @@ func (r *Room) push(ctx context.Context, s *Snapshot, replace, allowFallback boo
 	if err != nil {
 		return d, err
 	}
+	if e := music.CheckBinding(r.lib, it.Owner, it.Song.Source, it.LinkedMS); e != nil {
+		return d, e
+	}
+	it.LinkedMS, alt.LinkedMS = alt.LinkedMS, 0
 	it.Song = alt
 	diagnostic.Song(ctx, alt.Title, alt.Artist)
 	d, err = r.device.Push(ctx, it, 0, replace)

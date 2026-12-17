@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>网易云音乐安全验证</title>
+  <style>body{margin:0;background:#fcfbf9}#challenge{max-width:100%;margin:auto}</style>
+</head>
+<body>
+<div id="challenge"></div>
+<script nonce="__NONCE__">
+'use strict';
+(() => {
+  const site = 'http://__PLAYER__';
+  let finished=false, started=false;
+  const notify = (status, proof) => {
+    if (finished) return;
+    if (status !== 'ready') finished=true;
+    parent.postMessage({kind:'music-verification',status,proof},site);
+  };
+  const failed = () => notify('unavailable');
+  function open() {
+    if (typeof window.initNECaptcha!=='function') return failed();
+    // Public widget identifier for the NetEase Cloud Music web sign-in.
+    window.initNECaptcha({
+      captchaId:'73a18dc827b24b18ad0783701a75277d',
+      element:'#challenge',
+      mode:'popup',
+      width:Math.min(320,document.documentElement.clientWidth-8)+'px',
+      protocol:'https',
+      onVerify(error, data) {
+        if (!error && typeof data?.validate==='string' && data.validate) notify('complete',data.validate);
+      },
+      onClose() { notify('closed'); },
+      onError:failed
+    }, instance => {
+      if (!instance || typeof instance.popUp!=='function') return failed();
+      notify('ready');
+      instance.popUp();
+    },failed);
+  }
+  addEventListener('message', e => {
+    if (started || parent===window || e.source!==parent || e.origin!==site || e.data!=='start-music-verification') return;
+    started=true;
+    const sdk = document.createElement('script');
+    sdk.src='https://cstaticdun.126.net/load.min.js';
+    sdk.referrerPolicy='no-referrer';
+    sdk.onerror=failed;
+    sdk.onload=() => {try { open(); } catch { failed(); }};
+    document.head.append(sdk);
+  });
+})();
+</script>
+</body>
+</html>

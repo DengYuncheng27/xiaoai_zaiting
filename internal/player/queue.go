@@ -12,6 +12,7 @@ type Item struct {
 	Slot     int        `json:"slot,omitempty"`
 	Song     music.Song `json:"song"`
 	Owner    string     `json:"owner"`
+	LinkedMS int64      `json:"linkedMS,omitempty"`
 	From     string     `json:"from"`
 	Inserted bool       `json:"inserted,omitempty"`
 	Voice    bool       `json:"voice,omitempty"` // retain the fallback policy for booked and queued songs
@@ -32,9 +33,11 @@ type Queue struct {
 	Anchor int `json:"anchor,omitempty"`
 	// DailyFor is resolved lazily, so an explicit request is never delayed
 	// or silenced by an unavailable recommendation service.
-	DailyFor   string `json:"dailyFor,omitempty"`
-	VoiceDaily bool   `json:"voiceDaily,omitempty"`
-	Finish     bool   `json:"finish,omitempty"`
+	DailyFor      string `json:"dailyFor,omitempty"`
+	DailyProvider string `json:"dailyProvider,omitempty"`
+	DailyLinkedMS int64  `json:"dailyLinkedMS,omitempty"`
+	VoiceDaily    bool   `json:"voiceDaily,omitempty"`
+	Finish        bool   `json:"finish,omitempty"`
 }
 
 const maxHistory = 50
@@ -71,7 +74,8 @@ func (q *Queue) replace(list music.Collection, member string, start int, voice b
 	}
 	items := make([]Item, 0, len(list.Songs))
 	for i, s := range list.Songs {
-		it := Item{Slot: i + 1, Song: s, Owner: member, From: list.Name, Voice: voice}
+		it := queued(s, member, voice)
+		it.Slot, it.From = i+1, list.Name
 		if len(list.Mix) == len(list.Songs) {
 			it.Choice = list.Mix[i]
 		}
@@ -126,6 +130,7 @@ func (q *Queue) insert(it Item, mode string, correcting bool) bool {
 	q.Finish = mode == "only"
 	if len(q.Base) == 0 && len(q.Next) == 0 && q.DailyFor == "" && !q.Finish {
 		q.DailyFor = it.Owner
+		q.DailyProvider, q.DailyLinkedMS = it.Song.Source, it.LinkedMS
 		q.VoiceDaily = it.Voice
 	}
 	return true
@@ -170,7 +175,8 @@ func (q *Queue) fillDaily(c music.Collection) error {
 	var base, next []Item
 	var promoted []string
 	for _, s := range c.Songs {
-		it := Item{Slot: len(base) + 1, Song: s, Owner: q.DailyFor, From: c.Name, Voice: q.VoiceDaily}
+		it := queued(s, q.DailyFor, q.VoiceDaily)
+		it.Slot, it.From = len(base)+1, c.Name
 		base = append(base, it)
 		if slices.ContainsFunc(heard, func(prior Item) bool { return prior.matches(s) }) {
 			promoted = append(promoted, s.ID)
@@ -186,6 +192,14 @@ func (q *Queue) fillDaily(c music.Collection) error {
 		mix(q.Next, q.Current.Song.ID)
 	}
 	q.DailyFor = ""
+	q.DailyProvider, q.DailyLinkedMS = "", 0
 	q.VoiceDaily = false
 	return nil
+}
+
+// The account generation belongs to the queue slot, not the song's metadata.
+func queued(song music.Song, owner string, voice bool) Item {
+	stamp := song.LinkedMS
+	song.LinkedMS = 0
+	return Item{Song: song, Owner: owner, Voice: voice, LinkedMS: stamp}
 }

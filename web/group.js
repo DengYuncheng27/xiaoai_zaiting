@@ -69,7 +69,8 @@ export function groupPanel(state,room,change,calibrate){
     const found=ready.includes(d.id)
     const joined=group?.members.includes(d.id)
     const lost=joined&&group.player.playing&&group.levels?.[d.id]==null
-    const hint=lost?'连接中断':!found?(d.output?'电脑扬声器离线':'暂未发现'):joined?(group.player.playing?'正在播放':'已加入'):d.player.playing?'正在播放 · '+d.player.current.song.title:d.output?voiceLabel({...d,offline:false}):state.demo?'模拟音箱':'妙播可用'
+    const unavailable=d.output?voiceLabel({...d,offline:true}):'暂未发现'
+    const hint=lost?'连接中断':!found?unavailable:joined?(group.player.playing?'正在播放':'已加入'):d.player.playing?'正在播放 · '+d.player.current.song.title:d.output?voiceLabel({...d,offline:false}):state.demo?'模拟音箱':'妙播可用'
     return '<label class="group-speaker"><input type="checkbox" value="'+esc(d.id)+'" aria-label="'+esc(d.name)+'" '+(initial.includes(d.id)?'checked':'')+'>'+
      icon(outputIcon(d),24)+'<span><b class="one-line">'+esc(d.name)+'</b><small class="one-line" data-hint="'+esc(hint)+'"></small></span><i>'+icon('check',15)+'</i></label>'
    }).join('')

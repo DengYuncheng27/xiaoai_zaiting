@@ -1,66 +1,140 @@
 import {$,api,esc,panel,sheet,backPanel,toast} from './ui.js'
+import {syncSpeakers} from './account.js'
 import {icon,outputIcon} from './icons.js'
-import {outputLabel,standalone} from './format.js'
+import {outputLabel,standalone,voiceLabel} from './format.js'
+import {deviceHint,deviceState,connectionHelp} from './devices.js'
 
 const beta='<em class="beta">Beta</em>'
 const fmt=n=>(n>0?'+':'')+n+' ms'
 const field=(title,key,content)=>'<label class="output-field"><span>'+title+'</span><select name="'+key+'">'+content+'</select></label>'
 const option=d=>'<option value="'+esc(d.id)+'">'+esc(d.name)+'</option>'
 
+// Saved outputs can be edited for the household. The separate star is
+// personal and also works for Xiaoai speakers and this browser.
+function managedRow(d,actions,stars,action=''){
+ const {rooms,group,demo}=actions.state()
+ const twin=d.mirror&&!d.added&&rooms.find(r=>r.id===d.mirror)
+ const name=esc(twin?.name||d.name)
+ const member=group?.members.includes(d.id)
+ const status=deviceState(d,actions.connected())
+ const current=!action&&d.id===actions.selected()
+ const source=d.kind?outputLabel(d):voiceLabel(d,demo)
+ const hint=member&&status==='idle'?'已加入全屋播放':status==='idle'||status==='offline'?source:deviceHint(d,demo,actions.connected())
+ const description=hint+(d.offset?' · '+fmt(d.offset):'')
+ const body='<span class="output-glyph">'+icon(status==='playing'?'equalizer':outputIcon(d),21)+'</span>'+
+  '<span class="output-copy"><span><bdi>'+name+'</bdi>'+(current?'<em>当前</em>':'')+'</span>'+
+  '<small class="one-line">'+esc(description)+'</small></span>'+(standalone(d)?beta:'')
+ const id=esc(d.id)
+ const row=d.kind?'<button class="output-row" data-id="'+id+'" title="'+name+' · '+esc(source)+'">'+body+
+  (action?'<span class="pin">'+action+'</span>':icon('right',17))+'</button>':'<div class="output-row">'+body+'</div>'
+ const star='<button class="device-star" data-favorite="'+id+'" aria-pressed="'+stars.has(d.id)+'" aria-label="常用设备 · '+name+'" title="'+(stars.has(d.id)?'取消常用':'设为常用')+'">'+icon('favorite',21)+'</button>'
+ return '<div class="managed-device" data-status="'+status+'">'+row+(action?'':star)+'</div>'
+}
+
+let syncPanel
+export function syncOutputPanel(){syncPanel?.()}
 export function outputPanel(actions){
  const abort=new AbortController()
- let rows=[],packages=[],version='',busy=false,loading=false
- panel('添加播放设备',
-  '<div id="outputs"><div class="output-tools"><div><b>自动发现</b><small>已接入电脑的音频输出和局域网音箱</small></div>'+
-  '<button class="soft" data-pair>'+icon('add',16)+'手动添加</button></div>'+
-  '<div class="output-list" aria-live="polite"><p class="group-wait"><span class="spin"></span>正在查找设备…</p></div>'+
-  '<p class="warn" role="alert"></p><small class="output-help">在电脑上连接 USB 或蓝牙音箱，等它出现后点「添加」。只添加自己的设备，家人也能使用。AirPlay 和 DLNA 目前仅支持单独播放。</small></div>',()=>{
+ const {mi,demo,outputManagement:manage}=actions.state(),favorites=actions.favorites()
+ const sync=mi&&!demo?'<button class="text" data-sync-mi>'+icon('sync',17)+'同步小米音箱</button>':''
+ let rows=null,packages=[],busy=false,loading=false,lastHTML='',showNew=null,bluetooth=false,editor
+ panel('设备管理',
+  '<div id="outputs">'+(manage?'<div class="output-tools"><div class="platform-tabs" role="group" aria-label="筛选播放设备">'+
+  '<button data-filter="all" aria-pressed="true">全部</button><button data-filter="bluetooth" aria-pressed="false">'+icon('bluetooth',17)+'蓝牙</button></div>'+
+  sync+'<button class="soft" data-pair>'+icon('add',16)+'手动添加</button></div>'+
+  '<small class="bluetooth-help" hidden>在运行接收端的电脑上连接蓝牙音箱，无需和服务器配对。点「添加」后，家人也能选用这台音箱。</small>':'')+
+  (manage?'':sync)+'<small class="favorite-help">'+icon('favorite',16)+'点星号设为常用。不同成员和浏览器分开保存。</small>'+
+  '<p class="warn" role="alert"></p><div class="output-list"></div>'+
+  (manage?'<small class="output-help">在电脑连接 USB 或蓝牙音箱后，等它出现在「新发现」中。添加、改名和隐藏会影响全家。AirPlay 和 DLNA 仅支持单独播放。</small>':'')+'</div>',()=>{
+   syncPanel=null
    clearInterval(timer)
    abort.abort()
   })
  const root=$('#outputs',sheet),list=$('.output-list',root),warning=$('.warn',root)
- $('[data-pair]',root).onclick=()=>pairComputer(actions.state().user.admin,packages)
+ if(manage)$('[data-pair]',root).onclick=()=>pairComputer(actions.state().user.admin,packages)
+ const syncButton=$('[data-sync-mi]',root)
+ if(syncButton)syncButton.onclick=()=>syncSpeakers(syncButton,actions.refresh,actions.state().user.admin)
+ const filters=root.querySelectorAll('[data-filter]')
+ for(const button of filters)button.onclick=()=>{
+  if(busy||button.getAttribute('aria-pressed')==='true')return
+  bluetooth=button.dataset.filter==='bluetooth'
+  if(syncButton)syncButton.hidden=bluetooth
+  showNew=null
+  for(const item of filters)item.setAttribute('aria-pressed',String(item===button))
+  $('.bluetooth-help',root).hidden=!bluetooth
+  $('.output-help',root).hidden=bluetooth
+  draw()
+ }
  function draw(){
-  const known=rows.filter(d=>d.added&&!d.hidden)
-  const nearby=rows.filter(d=>!d.added)
-  const hidden=rows.filter(d=>d.hidden)
-  const section=(title,items,action)=>!items.length?'':'<section><h3>'+title+'<span>'+items.length+'</span></h3>'+items.map(d=>{
-   const twin=actions.state().rooms.find(r=>r.id===d.mirror)
-   const name=twin&&!d.added?twin.name:d.name
-   const desc=outputLabel(d)+(d.offset?' · '+fmt(d.offset):'')
-   const button=action?'<span class="pin">'+action+'</span>':icon('right',17)
-   return '<button class="output-row" data-id="'+esc(d.id)+'" '+(busy?'disabled':'')+'>'+
-    '<span class="output-glyph">'+icon(outputIcon(d),21)+'</span><span class="output-copy"><bdi class="one-line">'+esc(name)+'</bdi>'+
-    '<small class="one-line">'+esc(desc)+'</small></span>'+(standalone(d)?beta:'')+button+'</button>'
-  }).join('')+'</section>'
-  list.innerHTML=(known.some(d=>!standalone(d))?'<button class="open-calibration" data-calibrate>'+icon('pulse',19)+'延迟校准'+beta+icon('right',17)+'</button>':'')+
-   section('新发现',nearby,'添加')+section('已添加',known,'')+section('已隐藏',hidden,'恢复')+
-   (!rows.length?'<p class="output-empty">暂未发现设备，请确认接收端已启动。<br>这里会自动刷新。</p>':'')
+  if(!root.isConnected||busy)return
+  const {rooms}=actions.state()
+  const stars=favorites.read()
+  const catalog=bluetooth?(rows||[]).filter(d=>d.bus==='bluetooth'):(rows||[])
+  const known=catalog.filter(d=>d.added&&!d.hidden).map(d=>({...d,output:d.kind,offline:!d.online,player:rooms.find(r=>r.id===d.id)?.player}))
+  const devices=bluetooth?known:[...rooms.filter(d=>!d.output||!rows),...known,actions.local()]
+  const nearby=catalog.filter(d=>!d.added)
+  const hidden=catalog.filter(d=>d.hidden)
+  const entries=(items,action)=>items.map(d=>managedRow(d,actions,stars,action)).join('')
+  const section=(title,items,action='')=>!items.length?'':'<section><h3>'+title+'<span>'+items.length+'</span></h3>'+entries(items,action)+'</section>'
+  const expanded=showNew??!known.length
+  const discover=nearby.length?'<button class="open-discovery" data-discover aria-expanded="'+expanded+'" aria-controls="new-outputs">'+
+   icon('add',18)+'新发现 '+nearby.length+' 台'+icon('down',16)+'</button><div id="new-outputs"'+(expanded?'':' hidden')+'>'+entries(nearby,'添加')+'</div>':''
+  const adjust=known.some(d=>!standalone(d))?'<button class="open-calibration" data-calibrate>'+icon('pulse',18)+'延迟校准'+beta+'</button>':''
+  const html=(discover||adjust?'<div class="output-shortcuts">'+discover+adjust+'</div>':'')+
+   section('播放设备',devices.filter(d=>!d.offline))+section('已离线',devices.filter(d=>d.offline))+
+   section('已隐藏',hidden,'恢复')+
+   (bluetooth&&rows&&!catalog.length?'<p class="output-empty">暂未发现蓝牙音频设备。<br>请确认音箱出现在电脑的声音输出列表里。<br>首次接入电脑，请点「手动添加」。<br>这里会自动刷新。</p>':'')+
+   (manage&&!rows&&!warning.textContent?'<p class="group-wait"><span class="spin"></span>正在查找设备…</p>':'')
+  if(lastHTML===html)return
+  lastHTML=html
+  const active=list.contains(document.activeElement)?document.activeElement.dataset:null
+  list.innerHTML=html
+  if(active){
+   const key=Object.keys(active)[0]
+   const target=[...list.querySelectorAll('button')].find(b=>b.dataset[key]===active[key])
+   target?.focus({preventScroll:true})
+  }
  }
  async function refresh(){
-  if(loading||busy||!root.isConnected||abort.signal.aborted)return
+  if(loading||busy||(!root.isConnected&&!editor)||abort.signal.aborted)return
   loading=true
   try{
    const res=await api('outputs',undefined,abort.signal)
    if(busy||abort.signal.aborted)return
    packages=res.packages||[]
-   const key=JSON.stringify(res.devices)
-   if(key!==version){
-    version=key;rows=res.devices
-    draw()
-   }
+   rows=res.devices
    warning.textContent=''
-  }catch(e){if(!abort.signal.aborted)warning.textContent=e.message}
+   if(editor)editor(rows)
+   else draw()
+  }catch(e){if(!abort.signal.aborted){warning.textContent=e.message;draw()}}
   finally{loading=false}
  }
  list.onclick=async e=>{
   if(busy)return
-  if(e.target.closest('[data-calibrate]')){actions.calibrate();return}
+  const discover=e.target.closest('[data-discover]')
+  if(discover){
+   showNew=discover.getAttribute('aria-expanded')!=='true'
+   draw()
+   return
+  }
+  const star=e.target.closest('[data-favorite]')
+  if(star){
+   try{
+    favorites.set(star.dataset.favorite,star.getAttribute('aria-pressed')!=='true')
+    draw()
+   }catch{toast('常用设备未保存，请允许浏览器使用本地存储')}
+   return
+  }
+  if(e.target.closest('[data-calibrate]')){
+   const targets=rows.filter(d=>d.bus==='bluetooth'&&d.added&&!d.hidden)
+   actions.calibrate(bluetooth?(targets.find(d=>d.online)||targets[0])?.id:undefined)
+   return
+  }
   const item=e.target.closest('[data-id]')
-  const d=rows.find(v=>v.id===item?.dataset.id)
+  const d=rows?.find(v=>v.id===item?.dataset.id)
   if(!d)return
   if(d.added&&!d.hidden){
-   deviceEditor(actions,d,()=>{version='';queueMicrotask(refresh)})
+   editor=deviceEditor(actions,d,()=>{editor=null;queueMicrotask(refresh)})
    return
   }
   busy=true;item.disabled=true
@@ -69,22 +143,24 @@ export function outputPanel(actions){
   try{
    await actions.edit({id:d.id,add:true,alias})
    toast('已'+(d.hidden?'恢复':'添加')+'「'+(alias||d.name)+'」')
-   version=''
   }catch(e){toast(e.message)}
   finally{busy=false;item.disabled=false;refresh()}
  }
- const timer=setInterval(refresh,2800)
- refresh()
+ syncPanel=draw
+ window.addEventListener('storage',e=>{if(!e.key||e.key===favorites.key)draw()},{signal:abort.signal})
+ const timer=manage?setInterval(refresh,2800):null
+ draw()
+ if(manage)refresh()
 }
 
 function pairComputer(admin,packages){
- panel('手动添加','<div class="pair-output"><p>在另一台 Windows 或 Mac 上运行一次接收端，就能选择它连接的扬声器。已接入的电脑无需重复添加。</p>'+
+ panel('手动添加','<div class="pair-output"><p>在连接音箱的 Windows 或 Mac 上保持接收端运行。已接入的电脑无需重复添加。</p>'+
   (admin?'<form id="pair-output">'+field('电脑系统','kind','<option value="windows">Windows</option><option value="mac">macOS</option>')+
    '<label class="output-field">电脑名称<input name="computer" required maxlength="32" placeholder="例如 书房电脑" autocomplete="off"></label>'+
    '<label class="bundle-option"><input type="checkbox" name="bundle" checked>一起下载接收程序</label><small id="receiver-note"></small>'+
    '<p class="warn" role="alert"></p><button class="primary">生成配对配置</button></form>':
    '<p>请在「家庭设置」中登录家庭管理员账号，生成这台电脑的配对配置。</p>')+
-  '<small>将 receiver.json 和接收程序放在同一目录。启动后，回到「添加播放设备」选择音箱。每台电脑只需配对一次，请勿转发配置。</small></div>')
+  '<small>将 receiver.json 和接收程序放在同一目录。启动后，回到「设备管理」选择音箱。每台电脑只需配对一次，请勿转发配置。</small></div>')
  const form=$('#pair-output',sheet)
  if(!form)return
  const kind=form.elements.kind,bundle=form.elements.bundle
@@ -123,18 +199,21 @@ function pairComputer(admin,packages){
 
 function deviceEditor(actions,d,refresh){
  const twin=actions.state().rooms.find(r=>r.id===d.mirror)
- const test=audition()
- panel('管理播放设备','<form id="edit-output"><div class="device-caption">'+icon(outputIcon(d),21)+'<bdi>'+esc(outputLabel(d))+'</bdi>'+(standalone(d)?beta:'')+'</div>'+
+ const test=audition(()=>!d.online)
+ panel('管理播放设备','<form id="edit-output"><div class="device-caption" aria-live="polite">'+icon(outputIcon(d),21)+'<bdi>'+esc(outputLabel(d))+'</bdi>'+(standalone(d)?beta:'')+'</div>'+
+  '<small class="output-status'+(d.bus==='bluetooth'?' bluetooth-status':'')+'"></small>'+
   (twin?'<small>这是「'+esc(twin.name)+'」的另一种连接，请先暂停原来的播放。</small>':'')+
   '<label class="output-field">设备名称<input name="alias" value="'+esc(d.name)+'" maxlength="40" autocomplete="off"></label>'+
   '<div class="output-actions"><button type="button" data-test class="soft" '+(!d.online?'disabled':'')+'>试听短拍</button>'+
   (!standalone(d)?'<button type="button" class="soft" data-calibrate>延迟校准</button>':'')+'</div>'+
   (standalone(d)?'<small>此连接仅支持单独播放，启动和切歌可能需要几秒。</small>':'')+
+  '<small>改名和隐藏对全家生效。仅想从自己的常用列表移除，请返回上一页取消星标。</small>'+
   '<p class="warn" role="alert"></p><div class="group-buttons"><button class="text" type="button" data-hide>隐藏设备</button><button class="primary">保存</button></div></form>',
   ()=>{test.close();refresh()})
  const form=$('#edit-output',sheet)
  const warning=$('.warn',form)
- $('[data-test]',form).onclick=e=>test.toggle(e.currentTarget,warning,{output:d.id})
+ const listen=$('[data-test]',form)
+ listen.onclick=()=>test.toggle(listen,warning,{output:d.id})
  const adjust=$('[data-calibrate]',form)
  if(adjust)adjust.onclick=async()=>{await test.stop();if(form.isConnected)actions.calibrate(d.id)}
  async function apply(edit){
@@ -147,18 +226,33 @@ function deviceEditor(actions,d,refresh){
   }catch(e){warning.textContent=e.message}
   finally{
    for(const b of form.querySelectorAll('button'))b.disabled=false
-   $('[data-test]',form).disabled=!d.online
+   listen.disabled=!d.online
   }
  }
  $('[data-hide]',form).onclick=()=>apply({hidden:true})
  form.onsubmit=e=>{e.preventDefault();apply({alias:form.elements.alias.value})}
+ const status=$('.output-status',form)
+ function describe(){
+  status.hidden=d.online&&d.bus!=='bluetooth'
+  status.textContent=status.hidden?'':d.online?'播放时请保持电脑唤醒。蓝牙和 USB 各自保存队列、音量和延迟。':connectionHelp(d)
+ }
+ describe()
+ // Keep the alias draft and any in-flight audition intact across a reconnect.
+ return rows=>{
+  const online=!!rows.find(item=>item.id===d.id)?.online
+  if(online===d.online)return
+  d={...d,online}
+  $('.device-caption bdi',form).textContent=outputLabel(d)
+  describe()
+  if(!test.active&&!$('.primary',form).disabled)listen.disabled=!online
+ }
 }
 
-function audition(){
+function audition(disabled=()=>false){
  let id='',timer,closed=false,button,label,pending=false
  function reset(){
   clearTimeout(timer);id=''
-  if(button){button.textContent=label;button.disabled=false}
+  if(button){button.textContent=label;button.disabled=disabled()}
  }
  async function stop(){
   if(!id)return
@@ -167,6 +261,7 @@ function audition(){
   try{await api('calibration',{stop:old})}catch{/* The server owns a short expiry. */}
  }
  return {
+  get active(){return pending||!!id},
   stop,
   close(){closed=true;stop()},
   async toggle(b,warning,body){
@@ -181,7 +276,7 @@ function audition(){
     b.textContent='停止试听'
     timer=setTimeout(reset,next.duration+100)
    }catch(e){warning.textContent=e.message;reset()}
-   finally{pending=false;b.disabled=false}
+   finally{pending=false;b.disabled=!id&&disabled()}
   }
  }
 }

@@ -9,11 +9,13 @@ import {checkSaves} from './saves.mjs'
 import {checkTouch} from './touch.mjs'
 import {checkGroup} from './group.mjs'
 import {checkOutputs} from './outputs.mjs'
+import {checkDevicePicker,pickDevice} from './device-picker.mjs'
 import {checkRadio} from './radio.mjs'
 import {checkMobileLyrics} from './mobile-lyrics.mjs'
 import {checkMobileQueue} from './mobile-queue.mjs'
 import {checkMobilePlayer} from './mobile-player.mjs'
 import {checkGuestAccess} from './guest.mjs'
+import {checkVoiceTrace} from './voice-trace.mjs'
 import {spawn} from 'node:child_process'
 import {createServer} from 'node:net'
 import {createRequire} from 'node:module'
@@ -52,8 +54,10 @@ try{
   const u=new URL(route.request().url())
   return [demo,local,groupDemo].includes(u.origin)?route.continue():route.abort()
  })
+ await checkVoiceTrace(ctx,demo,root)
  await checkGroup(ctx,groupDemo,root)
  await checkOutputs(ctx,demo,root)
+ await checkDevicePicker(ctx,demo,root)
  const p=await ctx.newPage()
  p.setDefaultTimeout(3800)
  p.on('pageerror',err=>issues.push(err.message))
@@ -70,7 +74,7 @@ try{
  const b=name=>p.locator('[data-do="'+name+'"]:visible').first()
  const chooseOutput=async id=>{
   await b('devices').click()
-  await p.locator('[data-choice="'+id+'"]').click()
+  await pickDevice(p,id)
   await p.locator('.room[data-output="'+id+'"]').waitFor()
  }
  const openLibrary=async key=>{
@@ -213,6 +217,7 @@ try{
   input.dispatchEvent(new Event('input',{bubbles:true}))
   input.dispatchEvent(new Event('change',{bubbles:true}))
   document.querySelector('.room').click()
+  document.querySelector('[data-fold=other]')?.click()
   document.querySelector('[data-choice=study]').click()
  })
  await delay(250)
@@ -696,7 +701,7 @@ try{
  await p.locator('button[type=submit]:visible').click()
  await p.locator('h1').filter({hasText:'今天听点什么？'}).waitFor()
  await shot('empty')
- await checkGuestAccess(browser,p,local,root)
+ await checkGuestAccess(browser,p,local,root,demo)
  await b('settings').click()
  await p.locator('#invite').click()
  await p.keyboard.press('Escape')
@@ -772,7 +777,7 @@ try{
  await p.reload()
  await p.locator('#dock.idle .mini-now').waitFor()
  await p.locator('.link-library').filter({hasText:'请管理员'}).waitFor()
- assert.equal(await p.locator('.link-library button').count(),0)
+ await p.locator('.link-library [data-do=profiles]').waitFor()
  await b('settings').click()
  await p.getByText('等待管理员连接',{exact:true}).waitFor()
  assert.equal(await p.locator(adminOnly).count(),0)
@@ -792,6 +797,11 @@ try{
  if(process.env.ZAITING_WEBKIT==='1'){
   await browser.close()
   browser=await webkit.launch({headless:true})
+  const picker=await browser.newContext({locale:'zh-CN',reducedMotion:'reduce',serviceWorkers:'block'})
+  const pickerDemo=await serve()
+  await picker.route('**/*',route=>new URL(route.request().url()).origin===pickerDemo?route.continue():route.abort())
+  await checkDevicePicker(picker,pickerDemo,root)
+  await picker.close()
   await checkSinging(browser,await serve())
   await checkWordView(browser,await serve())
   await checkTouch(browser,await serve())

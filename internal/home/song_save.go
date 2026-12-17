@@ -17,6 +17,7 @@ import (
 // Playback and local stream preparation never wait for a library edit.
 type songSaves struct {
 	write   sync.Mutex
+	link    sync.Mutex // publish audio only if this identity still has the same account
 	mu      sync.Mutex
 	choices map[string]listChoices
 	reading int
@@ -43,7 +44,7 @@ func (a *App) saveLists(ctx context.Context, member, platform string, linked int
 		l.Owner = ""
 		lists = append(lists, l)
 	}
-	s := &a.saves
+	s := a.editsFor(member)
 	s.mu.Lock()
 	if s.choices == nil {
 		s.choices = make(map[string]listChoices)
@@ -67,11 +68,11 @@ var errNewAccount = errors.New("音乐账号已更换或已过期，请刷新后
 
 func (a *App) songSave(r *http.Request, u profile) (any, int, error) {
 	writing := r.Method == http.MethodPost
-	if a.cfg.PairOnly || (writing && u.ID == guestID) {
+	if a.cfg.PairOnly || (writing && u.ID == guestID && musicIdentity(u.actor()) == homeID) {
 		return nil, 403, errors.New("请登录家庭账号后再收藏歌曲")
 	}
 	var req songSaveRequest
-	s := &a.saves
+	s := a.editsFor(u.actor())
 	if writing {
 		if decode(r, &req) != nil || req.Linked == nil || (req.Liked == nil) == (req.List == "") {
 			return nil, 400, player.ErrInvalid
@@ -118,7 +119,7 @@ func (a *App) songSave(r *http.Request, u profile) (any, int, error) {
 		}
 		editor, _ = a.lib.(music.Editor)
 	} else {
-		p := a.services.Provider(platform)
+		p := a.services.For(u.actor()).Provider(platform)
 		if p == nil {
 			return nil, 400, music.ErrProvider
 		}
@@ -131,7 +132,7 @@ func (a *App) songSave(r *http.Request, u profile) (any, int, error) {
 		}
 		editor, _ = p.(music.Editor)
 	}
-	result, code, e := a.saveOperation(r.Context(), u.ID, req, editor)
+	result, code, e := a.saveOperation(r.Context(), u.actor(), req, editor)
 	// Do not show the last account's response after a switch.
 	if !writing && valid != nil && !valid() {
 		return nil, 409, errNewAccount
@@ -164,7 +165,7 @@ func (a *App) saveOperation(ctx context.Context, member string, req songSaveRequ
 		}
 		return object{"liked": liked}, 200, nil
 	}
-	s := &a.saves
+	s := a.editsFor(member)
 	s.mu.Lock()
 	choices := s.choices[platform]
 	s.mu.Unlock()

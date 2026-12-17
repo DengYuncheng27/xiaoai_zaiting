@@ -24,7 +24,7 @@ type Library interface {
 	Browse(ctx context.Context, member, source, query string) (Collection, error)
 }
 
-// Household deliberately has no per-member credential selector.
+// Household represents a single NetEase connection selected by Services.For.
 type Household struct{ Cloud *online.Netease }
 
 var ErrUnknown = errors.New("没有找到这张歌单或歌手")

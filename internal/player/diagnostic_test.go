@@ -20,7 +20,8 @@ func TestDiagnosticPrivacyAndLookup(t *testing.T) {
 		t.Fatal(e)
 	}
 	got := r.Diagnostics("mei", false)
-	if len(got) != 2 || got[0].Origin != "小爱语音" || got[1].Origin != "文字点歌" || len(r.Diagnostics("second", false)) != 0 || len(r.Diagnostics("second", true)) != 2 {
+	shared := r.Diagnostics("second", false)
+	if len(got) != 2 || got[0].Origin != "小爱语音" || got[1].Origin != "文字点歌" || len(shared) != 1 || shared[0].ID != got[0].ID || len(r.Diagnostics("second", true)) != 2 {
 		t.Fatal(got)
 	}
 	b, _ := json.Marshal(got)
@@ -33,6 +34,28 @@ func TestDiagnosticPrivacyAndLookup(t *testing.T) {
 	run := r.Diagnostics("mei", false)[0]
 	if run.State != "error" || run.Title != "" || strings.Contains(run.Error, "天气") {
 		t.Fatal(run)
+	}
+}
+
+func TestVoiceTextOnlyFromRecognizedMusic(t *testing.T) {
+	if a, err := InterpretVoice("明天天气怎么样"); err == nil || a.heard != "" {
+		t.Fatal(a)
+	}
+	if a, err := InterpretVoice("播放华晨宇的好想爱这个世界啊"); err != nil || a.heard != "播放华晨宇的好想爱这个世界啊" || a.Query != "好想爱这个世界" {
+		t.Fatal(a)
+	}
+	if a, err := InterpretVoice("播放" + strings.Repeat("歌", 150)); err != nil || len([]rune(a.heard)) > 121 {
+		t.Fatal(a)
+	}
+	r, _ := demo(t)
+	a, err := InterpretVoice("播放 https://private.invalid/song")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Voice(t.Context(), "mei", a, 12)
+	b, _ := json.Marshal(r.Diagnostics("guest", false))
+	if strings.Contains(string(b), "private") || !strings.Contains(string(b), "内容已隐藏") {
+		t.Fatal(string(b))
 	}
 }
 

@@ -1,10 +1,11 @@
 import {$,api,esc,panel,sheet,toast} from './ui.js'
 import {icon} from './icons.js'
+import {readOnly} from './platforms.js'
 
 // The playing version can come from another service even when the library
 // tab hasn't changed. Pin both the exact ID and login to each pending action.
 let current,writing=false
-const query=(item,extra={},signal)=>api('song-save?'+new URLSearchParams({...item.target,...extra}),undefined,signal)
+const query=(item,extra={},signal)=>api('song-save?'+new URLSearchParams({...item.target,...extra}),undefined,signal,item.profile)
 const cover=url=>'<img src="'+esc(url||'/art/3.svg')+'" loading="lazy" alt="">'
 const controls='<div class="song-actions" role="group" aria-label="收藏歌曲">'+
  '<button type="button" data-save="heart">'+icon('saveSong',23)+'</button>'+
@@ -59,19 +60,19 @@ export function syncSaves(song,state,online,library){
  const label=state.demo?'示例曲库':account?.label||(platform==='qq'?'QQ 音乐':'网易云音乐')
  const target={song:song.id,linked_ms:account?.linked_ms||0}
  const access=!!account?.linked&&!account.expired
- const key=JSON.stringify([target,access,state.guest])
+ const key=JSON.stringify([target,access,state.guest,state.profile?.id])
  if(current?.key!==key||!current.buttons.isConnected){
   current?.reading?.abort()
   $('.song-actions',deck)?.remove()
   $('.transport',deck).insertAdjacentHTML('beforebegin',controls)
   const buttons=$('.song-actions',deck)
-  const item=current={key,buttons,label,target,access,online,library,song:{...song},guest:state.guest}
+  const item=current={key,buttons,label,target,access,online,library,song:{...song},guest:readOnly(state),profile:state.profile?.id}
   buttons.onclick=event=>{
    const b=event.target.closest('[data-save]')
    if(!b||b.disabled||item!==current||writing)return
-   if(!access){toast('请先在家庭设置中连接'+label);return}
+   if(!access){toast(platform==='qq'&&!account?'切换到家庭默认身份，使用 QQ 音乐收藏':'请先为当前身份连接'+label);return}
    if(b.dataset.save==='list'){showLists(item);return}
-   if(item.guest){toast('请登录家庭账号后再收藏歌曲');return}
+   if(item.guest){toast('切换到自己的身份或登录家庭账号后再收藏');return}
    if(typeof item.liked!=='boolean'){refreshHeart(item,true);return}
    change(item,b,{liked:!item.liked})
   }
@@ -100,7 +101,8 @@ async function change(item,button,edit,name){
  }
  paint()
  try{
-  const result=await api('song-save',{...item.target,...edit})
+  const result=await api('song-save',{...item.target,...edit},undefined,item.profile)
+  if(current?.profile!==item.profile)return false
   if(edit.list?result.present!==true:result.liked!==edit.liked)throw new Error('平台未确认结果，请刷新后核对')
   if(!edit.list){
    item.liked=result.liked
@@ -111,7 +113,7 @@ async function change(item,button,edit,name){
   toast(item.label+' · '+message)
   return true
  }catch(e){
-  toast(e.message)
+  if(current?.profile===item.profile)toast(e.message)
   if(!edit.list)refreshHeart(item)
   return false
  }finally{
@@ -131,7 +133,7 @@ async function showLists(item){
  let observer
  panel('添加到歌单','<div class="save-summary">'+cover(song.cover)+
   '<div><b class="one-line">'+esc(song.title)+'</b><small class="one-line">'+esc([label,song.artist].filter(Boolean).join(' · '))+'</small></div></div>'+
-  (guest?'<p class="save-guest">登录家庭账号后可以添加歌曲</p>':'')+
+  (guest?'<p class="save-guest">切换到自己的身份或登录家庭账号后可以添加歌曲</p>':'')+
   '<div class="save-lists"><p class="empty">正在读取歌单…</p></div>',()=>{controller.abort();observer?.disconnect()})
  const root=$('.save-lists',sheet)
  const retry=async()=>{

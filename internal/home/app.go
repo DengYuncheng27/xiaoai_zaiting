@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"zaiting/internal/diagnostic"
 	"zaiting/internal/media"
 	"zaiting/internal/music"
 	"zaiting/internal/online"
@@ -45,11 +46,13 @@ type App struct {
 	readings    readingCache
 	wordLyrics  readingCache // independent limits so slow community reads cannot block platform lyrics
 	browsers    media.Browsers
-	linkMu      sync.Mutex // serializes publishing a local clip with a service switch
+	linkMu      sync.Mutex // serializes publishing a local clip with disabling guest access
 	saves       songSaves
 	preparing   chan struct{}
 	cfg         Config
 	members     accounts
+	identities  identityStore
+	verifyHost  string
 	lib         music.Library
 	services    *music.Services
 	mi          *xiaomi.Manager
@@ -59,6 +62,7 @@ type App struct {
 	outputs     *output.Hub
 	players     map[string]*player.Room
 	makeDevice  func(speaker) player.Device
+	localSound  string
 	streams     http.Handler
 	voice       map[string]string
 	host        string
@@ -125,6 +129,10 @@ func New(c Config) (*App, error) {
 	}
 	if !c.PairOnly && c.MiPlay != nil {
 		a.outputs = c.MiPlay.Outputs
+		if err := store.Load(filepath.Join(c.Dir, "sound2pro.json"), &a.localSound); err != nil {
+			slog.Warn("未启用 Sound 2 Pro 本地播放，请检查设备配置")
+			a.localSound = ""
+		}
 	}
 	return a, nil
 }
@@ -153,17 +161,37 @@ func (a *App) Attach(factory func(id, hardware string) player.Device, streams ht
 	return nil
 }
 func (a *App) Xiaomi() *xiaomi.Manager { return a.mi }
+
+// MusicBinding identifies the local login that supplied an in-memory clip.
+func (a *App) MusicBinding(it player.Item) int64 {
+	name, _, err := music.SplitID(it.Song.ID)
+	if err != nil || a.services == nil {
+		return 0
+	}
+	if p := a.services.For(it.Owner).Provider(name); p != nil {
+		if account := p.Account(); account.Linked && !account.Expired {
+			return account.LinkedMS
+		}
+	}
+	return 0
+}
 func (a *App) Resolve(ctx context.Context, it player.Item) (string, error) {
 	if a.services == nil {
 		return "", online.ErrNotSigned
 	}
-	return a.services.Resolve(ctx, it.Song)
+	return a.services.For(it.Owner).ResolveBound(ctx, it.Song, it.LinkedMS)
 }
 func (a *App) openRoom(d speaker) error {
 	if a.makeDevice == nil || a.players[d.ID] != nil {
 		return nil
 	}
-	p, err := player.Open(a.lib, a.makeDevice(d), filepath.Join(a.cfg.Dir, "room-"+d.ID+".json"))
+	open, device := player.Open, a.makeDevice(d)
+	if a.localSound != "" && a.localSound == d.ID && strings.EqualFold(d.Hardware, "OH1P") && a.cfg.MiPlay.HasSender() {
+		open = player.OpenOutput
+		device = a.cfg.MiPlay.Solo(d.ID, a.Resolve, a.MusicBinding, device)
+		slog.Info("Sound 2 Pro 已启用局域网妙播")
+	}
+	p, err := open(a.lib, device, filepath.Join(a.cfg.Dir, "room-"+d.ID+".json"))
 	if err != nil {
 		return err
 	}
@@ -175,6 +203,29 @@ func (a *App) discover(_ context.Context, devices []xiaomi.Device) error {
 	defer a.mu.Unlock()
 	if a.members.adminID() == "" {
 		return errDenied
+	}
+	// A partial Xiaomi list must not turn voice back on when a device
+	// returns. Keep only local hashed IDs, never names or conversations.
+	off := map[string]bool{}
+	file := filepath.Join(a.cfg.Dir, "voice-off.json")
+	if err := store.Load(file, &off); err != nil || off == nil {
+		return errors.New("无法读取小爱点歌设置")
+	}
+	changed := false
+	for _, old := range a.speakers {
+		if disabled := !old.Voice; off[old.ID] != disabled {
+			if old.Voice {
+				delete(off, old.ID)
+			} else {
+				off[old.ID] = true
+			}
+			changed = true
+		}
+	}
+	if changed {
+		if err := store.Save(file, off); err != nil {
+			return err
+		}
 	}
 	var next []speaker
 	for _, v := range devices {
@@ -189,9 +240,11 @@ func (a *App) discover(_ context.Context, devices []xiaomi.Device) error {
 			name = v.Hardware
 		}
 		d := speaker{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(v.DeviceID)))[:16], Device: v.DeviceID, Name: name, Hardware: v.Hardware}
+		d.Voice = !off[d.ID]
 		for _, was := range a.speakers {
 			if was.Device == d.Device {
 				d.Voice = was.Voice
+				break
 			}
 		}
 		if err := a.openRoom(d); err != nil {
@@ -233,19 +286,20 @@ func (a *App) Save() {
 }
 
 type view struct {
-	FixedVolume bool          `json:"fixedVolume,omitempty"`
-	Bus         string        `json:"bus,omitempty"`
-	Mirror      string        `json:"mirror,omitempty"`
-	Offset      int           `json:"offset,omitempty"`
-	Computer    string        `json:"computer,omitempty"`
-	Output      string        `json:"output,omitempty"`
-	Offline     bool          `json:"offline,omitempty"`
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Hardware    string        `json:"hardware"`
-	Voice       bool          `json:"voice"`
-	Listening   string        `json:"listening,omitempty"`
-	Player      player.Status `json:"player"`
+	FixedVolume bool                     `json:"fixedVolume,omitempty"`
+	Bus         string                   `json:"bus,omitempty"`
+	Mirror      string                   `json:"mirror,omitempty"`
+	Offset      int                      `json:"offset,omitempty"`
+	Computer    string                   `json:"computer,omitempty"`
+	Output      string                   `json:"output,omitempty"`
+	Offline     bool                     `json:"offline,omitempty"`
+	ID          string                   `json:"id"`
+	Name        string                   `json:"name"`
+	Hardware    string                   `json:"hardware"`
+	Voice       bool                     `json:"voice"`
+	Listening   string                   `json:"listening,omitempty"`
+	LatestVoice *diagnostic.VoiceSummary `json:"latestVoice,omitempty"`
+	Player      player.Status            `json:"player"`
 }
 type object = map[string]any
 
@@ -268,14 +322,19 @@ func (a *App) state(u profile) object {
 		res["music"] = online.NeteaseAccount{Linked: true, Name: "示例曲库"}
 		res["mi"] = true
 	} else {
-		account := a.members.music.Account()
-		if !u.Admin {
+		if !a.cfg.PairOnly {
+			a.identities.populate(res, u)
+		}
+		services := a.services.For(u.actor())
+		account := a.identities.library(musicIdentity(u.actor())).cloud.Account()
+		showName := u.Admin || musicIdentity(u.actor()) != homeID
+		if !showName {
 			account.Name = ""
 		}
 		res["music"] = account // Legacy NetEase clients
-		res["platforms"] = a.services.Connections(u.Admin)
-		res["preferred"] = a.services.Preferred()
-		res["defaultProvider"] = a.services.Default()
+		res["platforms"] = services.Connections(showName)
+		res["preferred"] = services.Preferred()
+		res["defaultProvider"] = services.Default()
 		m := a.mi.Status()
 		res["mi"] = m.Linked && !m.RelinkRequired
 	}
@@ -289,9 +348,8 @@ func (a *App) state(u profile) object {
 		}
 		if p := a.players[d.ID]; p != nil {
 			v.Player = p.Status()
-			if u.ID == guestID {
-				v.Player.Current.Owner = ""
-			}
+			v.LatestVoice = p.LatestVoice()
+			v.Player.Current.Owner = u.displayOwner(v.Player.Current.Owner)
 		}
 		out = append(out, v)
 	}
@@ -318,9 +376,7 @@ func (a *App) state(u profile) object {
 		if p := a.players[d.ID]; p != nil {
 			v.Player = p.Status()
 			v.Player.Volume = d.Level
-			if u.ID == guestID {
-				v.Player.Current.Owner = ""
-			}
+			v.Player.Current.Owner = u.displayOwner(v.Player.Current.Owner)
 		}
 		out = append(out, v)
 	}

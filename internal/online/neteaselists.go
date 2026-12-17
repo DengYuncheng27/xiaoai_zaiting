@@ -29,7 +29,7 @@ type NeteaseList struct {
 // Errors for people.
 var (
 	ErrNoPlaylist = errors.New("网易云上没有这个歌单，或者它不公开")
-	ErrNotSigned  = errors.New("请管理员在家庭设置中连接网易云音乐")
+	ErrNotSigned  = errors.New("请先为当前身份连接网易云音乐")
 	ErrBadLink    = errors.New("认不出这个链接：贴网易云歌单的分享链接，或者歌单的数字编号")
 )
 
@@ -260,7 +260,7 @@ func (n *Netease) MyPlaylists(ctx context.Context) ([]NeteaseList, error) {
 			_ = account.save()
 		}
 		account.mu.Unlock()
-		return nil, errors.New("网易云登录已过期，请管理员在家庭设置中重新扫码")
+		return nil, errors.New("网易云登录已过期，请为当前身份重新扫码")
 	}
 	return n.playlists(ctx, cookie, strconv.FormatInt(me.Profile.ID, 10))
 }

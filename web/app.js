@@ -1,13 +1,15 @@
-import {primary,currentChanged} from './platforms.js'
+import {primary,canLink} from './platforms.js'
 import {scrubber} from './seek.js'
-import {choose,closeChoices} from './choices.js'
+import {closeChoices} from './choices.js'
+import {deviceMenu,syncDeviceMenu} from './device-menu.js'
+import {connectionHelp,deviceFavorites} from './devices.js'
 import {cycleMode,pickMode,setMode} from './modes.js'
-import {api,$,app,esc,sheet,dismiss,toast} from './ui.js'
+import {api,$,app,esc,sheet,dismiss,toast,rememberProfile,selectedProfile} from './ui.js'
+import {profilePicker,profileMusic} from './profiles.js'
 import {login,pairing} from './account.js'
 import {shell,render,move} from './remote.js'
-import {clock,canSkip,voiceLabel,standalone} from './format.js'
-import {outputPanel,calibrate} from './outputs.js'
-import {outputIcon} from './icons.js'
+import {clock,canSkip} from './format.js'
+import {outputPanel,calibrate,syncOutputPanel} from './outputs.js'
 import {createLibrary} from './browse.js'
 import {mobilePlayer} from './mobile.js'
 import {queue,syncQueue} from './library.js'
@@ -20,16 +22,15 @@ import {LocalPlayer} from './local.js'
 import {diagnostics} from './diagnostics.js'
 import {groupPanel,groupVolume,syncGroupVolume} from './group.js'
 
-let local
+let local,favorites
 const outputs=()=>state.group?[state.group,...state.rooms.filter(d=>!state.group.members.includes(d.id)),local]:[...state.rooms,local]
 let state,room,selected='',waiting='',connected=true,stamp=0,flight=0
 let scrubbing,library,volume,panel
 const key=()=> 'zaiting:room:'+state.user.id
 function accept(next){
  if(!next.user || next.pairOnly||next.user.id!==state.user.id){local.dispose();location.reload();return}
- if(currentChanged(state,next,local.player.current.song)){
-  local.dispose();local=new LocalPlayer(next,paint);dismiss();panel.reset()
- }
+ if(next.profile&&next.profile.id!==selectedProfile())return
+ local.sync(next)
  if(!stamp||next!==state)stamp=performance.now()
  if(!next.group&&state.group?.origin&&selected===state.group.id){
   selected=state.group.origin
@@ -40,7 +41,7 @@ function accept(next){
  const targets=outputs()
  room=targets.find(d=>d.id===selected)||targets[0]
  selected=room?.id||''
- if(last&&last!==selected)dismiss()
+ if(last&&last!==selected&&!$('form[data-login]',sheet))dismiss()
  connected=true
  paint()
 }
@@ -80,6 +81,8 @@ function paint(){
  if(!frame&&p.playing&&!p.buffering&&!waiting&&!document.hidden)frame=requestAnimationFrame(tick)
  syncQueue(room,waiting,connected)
  syncGroupVolume()
+ syncDeviceMenu()
+ syncOutputPanel()
  library.sync(room,state,waiting)
  volume.sync()
  syncSaves(room.player.current.song,state,connected,library)
@@ -93,11 +96,32 @@ async function refresh(){
   if(id===flight){connected=false;paint()}
  }
 }
+let switching=false
+async function selectProfile(id,created=false){
+ if(switching||waiting||local.busy)throw new Error('请等当前操作完成')
+ switching=true
+ const source=$('.inside',sheet)
+ try{
+  const next=await api('state',undefined,undefined,id)
+  if(!source?.isConnected)return
+  if(next.profile?.id!==id)throw new Error('身份已变化，请重新选择')
+  const changed=id!==state.profile.id
+  flight++
+  dismiss()
+  rememberProfile(id)
+  accept(next)
+  if(created)openMusic()
+  else toast(changed?'已切换到「'+next.profile.name+'」':'已更新身份')
+ }finally{switching=false}
+}
+const openProfiles=()=>profilePicker(state,selectProfile,refresh)
+const openMusic=()=>profileMusic(state,refresh)
+const connectMusic=()=>state.profile?(canLink(state)?openMusic():openProfiles()):openSettings()
 async function send(a){
  if(waiting)return false
  if(!room){openSettings();return false}
  if(room.offline&&['start','resume','previous','next','volume'].includes(a.kind)){
-  toast(room.name+(standalone(room)?' 已离线，请确认音箱与接收端在同一局域网':' 已离线，请确认电脑已登录、音响已接好'))
+  toast(room.name+' 已离线，'+connectionHelp(room))
   await refresh();return false
  }
  if(!connected&&!(room.local&&['pause','stop','volume','seek'].includes(a.kind))){toast('正在重新连接家庭网络');await refresh();return false}
@@ -116,7 +140,12 @@ async function send(a){
  }
 }
 const outputActions={
+ refresh,
  state:()=>state,
+ local:()=>local,
+ selected:()=>selected,
+ connected:()=>connected,
+ favorites:()=>favorites,
  async edit(body){
   const next=await api('outputs',body)
   flight++
@@ -125,24 +154,20 @@ const outputActions={
  calibrate:id=>calibrate(outputActions,id)
 }
 const manageOutputs=()=>outputPanel(outputActions)
-const openSettings=()=>settings(state,refresh,()=>handle('diagnostics'),manageOutputs)
+const openSettings=()=>settings(state,refresh,()=>handle('diagnostics'),manageOutputs,openProfiles)
 function devices(button){
- const options=outputs().map(d=>({
-  key:d.id,label:d.name,beta:!!d.members||standalone(d),glyph:d.player.playing&&!d.offline?'equalizer':outputIcon(d),
-  hint:(d.player.playing&&!d.offline?'正在播放 · '+d.player.current.song.title:voiceLabel(d,state.demo))
- }))
- if(state.multiroom||state.group)options.push({key:'group',label:state.group?'管理全屋播放':'全屋播放',glyph:'whole',hint:'跨设备播放可能有延迟',action:true,beta:true})
- if(state.outputManagement)options.push({key:'outputs',label:'添加播放设备',glyph:'add',hint:state.discovered?'发现 '+state.discovered+' 台 · 管理与校准':'自动发现、手动添加与校准',action:true})
- choose(button,options,selected,id=>{
+ deviceMenu(button,()=>({rooms:outputs(),state,selected,connected,favorites}),id=>{
   if(waiting){toast('请等当前操作完成');return}
   if(id==='group'){groupPanel(state,room,changeGroup,outputActions.calibrate);return}
   if(id==='outputs'){manageOutputs();return}
-  if(!outputs().some(d=>d.id===id)){toast('设备列表已变化，请重新选择');return}
+  const next=outputs().find(d=>d.id===id)
+  if(!next){toast('设备列表已变化，请重新选择');return}
+  if(next.offline){toast(connectionHelp(next));return}
   selected=id
   try{sessionStorage.setItem(key(),selected)}catch{}
   if(!room.local&&selected==='local')toast('音乐会在此浏览器播放')
   accept(state);refresh()
- },{title:'选择播放设备'})
+ })
 }
 async function changeGroup(edit){
  if(waiting)throw new Error('请等当前操作完成')
@@ -157,10 +182,18 @@ async function changeGroup(edit){
  }finally{waiting='';paint()}
 }
 async function handle(kind,button,keyboard=false){
+ if(kind==='profiles'){openProfiles();return}
+ if(kind==='connect'){connectMusic();return}
  if(kind==='devices'){devices(button);return}
  if(kind==='player'){library.player(button);return}
  if(kind==='library'){library.open();return}
  if(kind==='diagnostics'){diagnostics(outputs(),room,state.demo);return}
+ if(kind==='voice-trace'){
+  const rooms=outputs(),source=rooms.find(d=>d.id===button.dataset.target)
+  if(!source){toast('播放设备已变化，请重新选择');return}
+  diagnostics(rooms,source,state.demo,{id:+button.dataset.run,when:+button.dataset.when})
+  return
+ }
  if(kind==='settings'||!room){openSettings();return}
  const p=room.player
  const linked=!!primary(state)
@@ -176,10 +209,10 @@ async function handle(kind,button,keyboard=false){
   else volume.open(button,keyboard)
   return
  }
- if(kind==='queue'){queue(room,send);return}
+ if(kind==='queue'){queue(room,send,state.profiles);return}
  if(kind==='search'){panel.closeTools();library.search();return}
  if(kind==='toggle'&&!p.current.song.id){
-  if(!linked){openSettings();return}
+  if(!linked){connectMusic();return}
   await send({kind:'start',source:'mix'})
   return
  }
@@ -219,12 +252,15 @@ function events(){
  })
  scrubbing=scrubber(app,()=>room,position,send,paint)
  volume=createVolume(()=>room,send)
+ sheet.addEventListener('close',paint)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!waiting)refresh()})
 }
 async function init(){
  state=await api('state')
  if(!state.user)return login(state.setup)
  if(state.pairOnly)return pairing(state)
+ favorites=deviceFavorites(state.user.id)
+ if(state.profile)rememberProfile(state.profile.id)
  local=new LocalPlayer(state,paint)
  try{selected=sessionStorage.getItem(key())||localStorage.getItem(key())||''}catch{}
  window.addEventListener('zaiting:logout',()=>local.dispose())

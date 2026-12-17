@@ -263,11 +263,11 @@ func TestGroupOnlyEndsForCurrentProvider(t *testing.T) {
 		s.Queue.Current.Song.ID = test.key
 		g := &playGroup{id: "current", members: []string{"living", "study"}, room: player.Shared(a.lib, nil, s)}
 		a.group = g
-		a.revokeGroupProvider(test.other)
+		a.revokeGroupProvider(homeID, test.other)
 		if a.group != g {
 			t.Fatal("another platform login change interrupted the current group")
 		}
-		a.revokeGroupProvider(test.playing)
+		a.revokeGroupProvider(homeID, test.playing)
 		if a.group != nil {
 			t.Fatal("current provider disconnected but audio remained active")
 		}

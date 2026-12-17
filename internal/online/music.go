@@ -16,6 +16,7 @@ import (
 const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 type Saved struct {
+	LinkedMS   int64  `json:"-"` // in-memory account revision for a resolved track
 	ID         string `json:"id"`
 	Title      string `json:"title"`
 	Artist     string `json:"artist"`
@@ -60,7 +61,9 @@ var (
 	ErrEmpty      = errors.New("没有找到可播放的歌曲")
 )
 
-func httpError(code int) error { return fmt.Errorf("网易云暂时不可用（%d）", code) }
+type httpError int
+
+func (e httpError) Error() string { return fmt.Sprintf("网易云暂时不可用（%d）", e) }
 
 func (n *Netease) Daily(ctx context.Context) ([]Saved, error) {
 	cookie := n.cookie()

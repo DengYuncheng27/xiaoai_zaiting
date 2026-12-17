@@ -1,8 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {blank,collection,change,extend,upgrade,autoNext,mixing,refill,tuneMix} from '../web/local-queue.js'
-import {frame} from '../web/flow.js'
+import {frame,issueFor} from '../web/flow.js'
 import {BrowserTrace} from '../web/trace.js'
+
+test('voice issues point to the blocked step even after cleanup and later misses',()=>{
+ const steps=[
+  {phase:'input',label:'收到请求',state:'ok',at:0,ms:5},
+  {phase:'music',label:'确认整曲权限',detail:'QQ 音乐 · 没有可用整曲',state:'warn',at:5,ms:610},
+  {phase:'music',label:'尝试同歌手现场版',detail:'未匹配到歌曲',state:'warn',at:615,ms:300},
+  {phase:'output',label:'小爱系统声音',detail:'已恢复扬声器',state:'ok',at:915,ms:5},
+  {phase:'output',label:'未接管',state:'pass',at:920,ms:0}]
+ const run={steps,state:'pass',ms:920}
+ assert.equal(issueFor(frame(run,500)),undefined)
+ assert.equal(issueFor(frame({...run,state:'ok'})),undefined)
+ assert.deepEqual(issueFor(frame(run)),{index:1,label:'确认整曲权限',detail:'QQ 音乐 · 没有可用整曲'})
+ steps[4].label='已取消点歌'
+ assert.equal(issueFor(frame(run)).index,4)
+ steps[2]={...steps[2],phase:'send',state:'error',label:'推送音频'}
+ assert.deepEqual(issueFor(frame({...run,state:'error',error:'音箱未响应'})),{index:2,label:'推送音频',detail:'音箱未响应'})
+})
 
 const song=id=>({id,title:'歌'+id})
 const list={name:'日推',songs:['a','b','c','d'].map(song)}
@@ -17,6 +34,16 @@ test('browser requests keep the existing list with FIFO inserts',()=>{
  assert.deepEqual(ids(q),['x','y','b','c','d'])
  assert.deepEqual(ids(change(q,{kind:'previous'})),['a','x','y','b','c','d'])
  assert.deepEqual(ids(old),['a','b','c','d'])
+})
+test('temporary requests keep the original listener for daily continuation',()=>{
+ const binding={owner:'a',provider:'netease',linked_ms:123}
+ let q=change(blank(),{kind:'play',binding},song('c'))
+ q=change(q,{kind:'play',binding:{...binding,owner:'b'}},song('x'))
+ assert.equal(q.current.owner,'b')
+ assert.deepEqual(q.dailyFor,binding)
+ q=change(extend(q,{...list,binding:q.dailyFor}),{kind:'next'})
+ assert.equal(q.current.owner,'a')
+ assert.equal(q.current.linked_ms,123)
 })
 test('only, daily extension and restoring the playlist',()=>{
  let q=change(blank(),{kind:'play'},song('c'))

@@ -6,7 +6,10 @@ export const linked=p=>!!p?.linked&&!p.expired
 export const platforms=s=>s.platforms||[{id:'netease',label:'网易云音乐',...s.music}]
 export const available=s=>platforms(s).filter(linked)
 export const primary=s=>available(s).find(p=>p.id===s.defaultProvider)||available(s)[0]
-export const accountKey=s=>JSON.stringify([s.user.id,s.preferred,...platforms(s).map(p=>[p.id,p.linked_ms,p.linked,p.expired])])
+export const accountKey=s=>JSON.stringify([s.user.id,s.profile?.id,s.preferred,...platforms(s).map(p=>[p.id,p.linked_ms,p.linked,p.expired])])
+export const homeProfile=s=>!s.profile||s.profile.id==='home'
+export const canLink=s=>!homeProfile(s)||s.user.admin
+export const readOnly=s=>s.guest&&homeProfile(s)
 export const channel=p=>p.id==='netease'?'music':p.id
 export const endpoint=(type,action)=>type==='mi'?'mi/'+action:'music/'+action+(type==='music'?'':'?provider='+encodeURIComponent(type))
 

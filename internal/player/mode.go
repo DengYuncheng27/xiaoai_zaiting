@@ -29,6 +29,7 @@ func (q Queue) hasPrevious() bool { return len(q.History) > 0 || (q.cycling() &&
 func (q *Queue) restoreRequests() {
 	if len(q.Base) > 0 {
 		q.DailyFor = ""
+		q.DailyProvider, q.DailyLinkedMS, q.VoiceDaily = "", 0, false
 	}
 	reserved := map[string]bool{}
 	if q.Current.Inserted {

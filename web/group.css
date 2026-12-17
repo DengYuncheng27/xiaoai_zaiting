@@ -1,5 +1,3 @@
-.choice-menu [role=menuitem]{position:relative;margin-top:9px;color:var(--accent)}
-.choice-menu [role=menuitem]::before{content:"";position:absolute;left:11px;right:11px;top:-5px;height:1px;background:var(--line)}
 .group-note,.group-seed,.group-empty,.group-retry,.group-wait{font-size:14px}
 .group-empty{color:var(--muted)}
 /* A long, single-line song title must not widen the device grid. */

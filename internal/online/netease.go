@@ -25,7 +25,7 @@ type Netease struct {
 
 	mu        sync.Mutex
 	ses       neteaseSession
-	key       string         // the QR login in progress
+	login     *qrLogin       // private to this identity and this scan
 	discovery discoveryCache // session-scoped, never persisted
 }
 
@@ -38,7 +38,7 @@ type neteaseSession struct {
 }
 
 // NeteaseAccount is what may be shown of the signed-in account.
-// Account contains only the displayable status of a household music login.
+// Account contains only the displayable status of a music login.
 type NeteaseAccount = Account
 type Account struct {
 	Linked   bool   `json:"linked"`
@@ -47,22 +47,6 @@ type Account struct {
 	LinkedMS int64  `json:"linked_ms,omitempty"`
 	Expired  bool   `json:"expired"`
 }
-
-// States of a QR login.
-const (
-	QRWaiting = "waiting"
-	QRScanned = "scanned"
-	QRExpired = "expired"
-	QRDone    = "done"
-)
-
-// refused is an answer to a login, in words for people.
-type refused string
-
-func (r refused) Error() string { return string(r) }
-
-// ErrNoQR is no login in progress.
-var ErrNoQR = errors.New("没有进行中的扫码登录")
 
 // Name implements Source.
 func (*Netease) Name() string { return "netease" }
@@ -124,6 +108,10 @@ func (n *Netease) cookie() string {
 }
 
 func (n *Netease) post(ctx context.Context, path string, form url.Values, cookie string, v any) ([]*http.Cookie, error) {
+	return n.postWithJar(ctx, path, form, cookie, nil, v)
+}
+
+func (n *Netease) postWithJar(ctx context.Context, path string, form url.Values, cookie string, jar http.CookieJar, v any) ([]*http.Cookie, error) {
 	base := n.Base
 	if base == "" {
 		base = "https://music.163.com"
@@ -140,6 +128,7 @@ func (n *Netease) post(ctx context.Context, path string, form url.Values, cookie
 	}
 	// The cookie goes nowhere else, and never over plain HTTP.
 	client := *n.Client
+	client.Jar = jar
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
@@ -274,82 +263,6 @@ func (n *Netease) songURL(ctx context.Context, path, cookie string, c Candidate)
 	return d.URL, nil
 }
 
-// StartQR begins a login and returns what the code says.
-func (n *Netease) StartQR(ctx context.Context) (string, error) {
-	var r struct {
-		Key string `json:"unikey"`
-	}
-	if _, err := n.post(ctx, "/api/login/qrcode/unikey", url.Values{"type": {"3"}}, "", &r); err != nil {
-		return "", err
-	}
-	if r.Key == "" {
-		return "", errors.New("网易云没有给出二维码")
-	}
-	n.mu.Lock()
-	n.key = r.Key
-	n.mu.Unlock()
-	return "https://music.163.com/login?codekey=" + url.QueryEscape(r.Key), nil
-}
-
-// QR asks how the login in progress stands, and signs in when it is done.
-func (n *Netease) QR(ctx context.Context) (string, error) {
-	n.mu.Lock()
-	key := n.key
-	n.mu.Unlock()
-	if key == "" {
-		return "", ErrNoQR
-	}
-	var r struct {
-		Code int `json:"code"`
-	}
-	got, err := n.post(ctx, "/api/login/qrcode/client/login", url.Values{"key": {key}, "type": {"3"}}, "", &r)
-	if err != nil {
-		return "", err
-	}
-	switch r.Code {
-	case 801:
-		return QRWaiting, nil
-	case 802:
-		return QRScanned, nil
-	case 800:
-		return QRExpired, nil
-	case 803:
-	case 8821:
-		return "", refused("网易云要求额外验证，扫码登不上，请在官方客户端确认账号状态后重试")
-	default:
-		return "", refused("网易云没有同意这次登录（" + strconv.Itoa(r.Code) + "），过一会儿再试")
-	}
-	var keep []string
-	for _, c := range got {
-		if (c.Name == "MUSIC_U" || c.Name == "__csrf") && c.Value != "" {
-			keep = append(keep, c.Name+"="+c.Value)
-		}
-	}
-	cookie := strings.Join(keep, "; ")
-	if !strings.Contains(cookie, "MUSIC_U=") {
-		return "", refused("网易云没有给出登录凭据，请重新扫码")
-	}
-	n.mu.Lock()
-	if n.key != key { // cancelled, or started anew
-		n.mu.Unlock()
-		return "", ErrNoQR
-	}
-	was := n.ses
-	n.key = ""
-	n.discovery = discoveryCache{}
-	n.ses = neteaseSession{Cookie: cookie, LinkedMS: time.Now().UnixMilli()}
-	err = n.save()
-	if err != nil {
-		n.ses = was
-	}
-	n.mu.Unlock()
-	if err != nil {
-		return "", refused("登录凭据没能存下来")
-	}
-	n.Check(ctx)
-	return QRDone, nil
-}
-
 func (n *Netease) ask(ctx context.Context, cookie string) (NeteaseAccount, error) {
 	var r struct {
 		Code    int `json:"code"`
@@ -361,20 +274,13 @@ func (n *Netease) ask(ctx context.Context, cookie string) (NeteaseAccount, error
 	if _, err := n.post(ctx, "/api/nuser/account/get", url.Values{}, cookie, &r); err != nil {
 		return NeteaseAccount{}, err
 	}
-	if r.Code != 200 && r.Code != 301 {
+	if r.Code != 200 && r.Code != 301 && r.Code != 401 {
 		return NeteaseAccount{}, errors.New("网易云返回了看不懂的内容")
 	}
-	if r.Profile == nil {
+	if r.Code != 200 || r.Profile == nil {
 		return NeteaseAccount{}, nil
 	}
 	return NeteaseAccount{Linked: true, Name: r.Profile.Name, VIP: r.Profile.VIP > 0}, nil
-}
-
-// CancelQR drops the login in progress.
-func (n *Netease) CancelQR() {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.key = ""
 }
 
 // Check asks whether the session still holds, and for whom.
@@ -422,7 +328,7 @@ func (n *Netease) Logout(_ context.Context) error {
 	defer n.mu.Unlock()
 	previous := n.ses
 	n.discovery = discoveryCache{}
-	n.ses, n.key = neteaseSession{}, ""
+	n.ses, n.login = neteaseSession{}, nil
 	if err := n.save(); err != nil {
 		n.ses = previous
 		return errors.New("移除本地登录失败")

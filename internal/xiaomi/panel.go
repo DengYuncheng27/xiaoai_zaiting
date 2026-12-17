@@ -168,9 +168,18 @@ func (p *speakerPanel) read(ctx context.Context, s *Session) (panelStatus, error
 // PanelPlayback is an independent signal, never a reason to claim a
 // stream on its own. An unavailable read leaves Mina in control.
 func (m *Manager) PanelPlayback(ctx context.Context, id string) int {
+	return m.readPanel(ctx, id).state
+}
+
+// PanelMuted is a diagnostic hint only. An unavailable reading is unknown.
+func (m *Manager) PanelMuted(ctx context.Context, id string) *bool {
+	return m.readPanel(ctx, id).muted
+}
+
+func (m *Manager) readPanel(ctx context.Context, id string) panelStatus {
 	p, s := m.panel(id)
 	if p == nil {
-		return -1
+		return panelStatus{state: -1}
 	}
 	c, cancel := context.WithTimeout(ctx, 850*time.Millisecond)
 	defer cancel()
@@ -178,5 +187,5 @@ func (m *Manager) PanelPlayback(ctx context.Context, id string) int {
 	if errors.Is(err, ErrUnauthorized) {
 		m.refreshPanels()
 	}
-	return v.state
+	return v
 }

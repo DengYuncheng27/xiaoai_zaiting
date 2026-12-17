@@ -3,6 +3,7 @@ package player
 import (
 	"context"
 	"strconv"
+	"time"
 	"zaiting/internal/diagnostic"
 )
 
@@ -33,6 +34,31 @@ func (r *Room) startTrace(ctx context.Context, member, origin string, a Action) 
 
 func (r *Room) Diagnostics(member string, admin bool) []diagnostic.Run {
 	return r.log.List(member, admin)
+}
+
+func (r *Room) LatestVoice() *diagnostic.VoiceSummary { return r.log.LatestVoice() }
+
+func traceVoice(ctx context.Context, a Action, lag int64) {
+	delay := time.Duration(min(max(lag, 0), 12500)) * time.Millisecond
+	diagnostic.Note(ctx, "从小米识别到在听开始处理约 "+delay.String())
+	if a.heard == "" {
+		return
+	}
+	diagnostic.Heard(ctx, a.heard, delay)
+	detail := labels[a.Kind]
+	if a.Source == "request" && a.heard != hiddenVoice {
+		detail = voiceText(a.Artist + " " + a.Query)
+	}
+	diagnostic.Start(ctx, "input", "识别音乐指令", detail)
+}
+
+// A recognized command can fail before playback acquires a room. Report
+// the reason without mutating the queue, silencing the speaker or retrying.
+func (r *Room) RejectVoice(ctx context.Context, member string, a Action, lag int64, err error) {
+	ctx = r.startTrace(ctx, member, "小爱语音", a)
+	traceVoice(ctx, a, lag)
+	diagnostic.Start(ctx, "input", "检查播放条件", "")
+	diagnostic.End(ctx, Message(err))
 }
 
 // Record a later loss of playback as a separate event. A successful command
