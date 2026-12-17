@@ -63,7 +63,7 @@ export function groupPanel(state,room,change,calibrate){
    else try{ready=(await api('group',undefined,abort.signal)).devices}
    catch(e){if(abort.signal.aborted)return;ready=group?.members||[];scanError=e.message}
    if(abort.signal.aborted)return
-   let initial=previous??group?.members??[room.id,...ready.filter(id=>id!==room.id)]
+   let initial=previous??group?.members??[room.id]
    initial=initial.filter(id=>ready.includes(id)||group?.members.includes(id)).slice(0,8)
    list.innerHTML=rooms.map(d=>{
     const found=ready.includes(d.id)
@@ -94,7 +94,8 @@ export function groupPanel(state,room,change,calibrate){
   e.preventDefault()
   if(submit.disabled||pending)return
   const {members,source,play}=edit()
-  apply({members,play,group:group?.id||'',source:source.id,revision:source.player.revision})
+  const origin=!group&&members.includes(room.id)?room.id:undefined
+  apply({members,play,group:group?.id||'',origin,source:source.id,revision:source.player.revision})
  }
  if(end)end.onclick=()=>apply({group:group.id,members:[]})
  scan()

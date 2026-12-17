@@ -156,8 +156,19 @@ func (r *Room) Snapshot() Snapshot {
 	return s
 }
 
-// Shared makes a temporary player. A group never consumes or overwrites a
-// member's personal queue, even when switching modes or editing requests.
+// AdoptGroup commits the shared queue paused before attempting a new
+// delivery. A failed resume must still leave the latest song available.
+func (r *Room) AdoptGroup(s Snapshot, volume int) {
+	r.op.Lock()
+	defer r.op.Unlock()
+	s.Revision = r.Status().Revision + 1
+	s.Volume = volume
+	r.requestAt, r.beforeRequest = time.Time{}, nil
+	r.Notice("")
+	r.put(s, false)
+}
+
+// Shared makes an independent player until the group is explicitly ended.
 func Shared(lib music.Library, device Device, seed Snapshot) *Room {
 	seed.Queue = seed.Queue.clone()
 	if device != nil {

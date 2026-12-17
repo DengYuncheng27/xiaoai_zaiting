@@ -43,7 +43,7 @@ export async function checkGroup(ctx,url,root){
   await checkFit()
   const apply=p.locator('#group-form .primary')
   const item=p.locator('#group-list label').last()
-  await item.click()
+  assert.equal(await p.locator('#group-list input:checked').inputValue(),'living')
   assert.ok(await apply.isEnabled())
   assert.equal(await apply.textContent(),'开始播放')
   await item.click()
@@ -125,13 +125,37 @@ export async function checkGroup(ctx,url,root){
   await p.reload()
   await p.locator('.room[data-output^="group-"]').waitFor()
   await panel()
+  const latest=(await state()).group.player
   await p.locator('#group-form [data-end]').click()
   await p.locator('.room[data-output=living]').waitFor()
   const after=await state()
   assert.ok(!after.group)
-  assert.deepEqual(after.rooms,before.rooms)
-  await other.reload()
+  assert.deepEqual(after.rooms[1],before.rooms[1])
+  const current=after.rooms[0].player
+  assert.equal(current.playing,true)
+  assert.equal(current.current.song.id,latest.current.song.id)
+  assert.ok(current.position>=latest.position)
   await other.locator('.room[data-output=living]').waitFor()
+  // Start from the second room. Reordering by device list must not change
+  // the destination, even when another screen ends playback.
+  await menu()
+  await p.locator('[data-choice=study]').click()
+  await p.locator('.room[data-output=study]').waitFor()
+  await panel()
+  assert.equal(await p.locator('#group-list input:checked').inputValue(),'study')
+  await p.locator('#group-list label').first().click()
+  await apply.click()
+  await p.locator('.room[data-output^="group-"]').waitFor()
+  await other.reload()
+  await other.locator('.room[data-output^="group-"]').waitFor()
+  await other.locator('[data-do=devices]:visible').first().click()
+  await other.locator('[data-choice=group]').click()
+  await other.locator('#group-form [data-end]').click()
+  for(const page of [p,other]){
+   await page.locator('.room[data-output=study]').waitFor()
+   await page.reload()
+   await page.locator('.room[data-output=study]').waitFor()
+  }
   assert.deepEqual(issues,[])
  }finally{
   await p.close()

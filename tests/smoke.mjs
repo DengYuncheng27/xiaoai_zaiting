@@ -45,14 +45,14 @@ async function serve(home=false){
 }
 let browser
 try{
- const demo=await serve(),local=await serve(true)
+ const demo=await serve(),local=await serve(true),groupDemo=await serve()
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-first-run','--disable-gpu','--mute-audio','--disable-background-networking','--disable-extensions','--disable-sync']})
  const ctx=await browser.newContext({locale:'zh-CN',reducedMotion:'reduce',serviceWorkers:'block'})
  await ctx.route('**/*',route=>{
   const u=new URL(route.request().url())
-  return [demo,local].includes(u.origin)?route.continue():route.abort()
+  return [demo,local,groupDemo].includes(u.origin)?route.continue():route.abort()
  })
- await checkGroup(ctx,demo,root)
+ await checkGroup(ctx,groupDemo,root)
  await checkOutputs(ctx,demo,root)
  const p=await ctx.newPage()
  p.setDefaultTimeout(3800)

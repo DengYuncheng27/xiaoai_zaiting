@@ -17,11 +17,13 @@ import (
 // A single temporary output shares a queue across its members. It never goes
 // into speakers.json or the device list used to bind voice listeners.
 type playGroup struct {
-	id         string
-	members    []string
-	room       *player.Room
-	sender     *media.Group
-	demoLevels map[string]int
+	id             string
+	origin         string
+	originRevision uint64
+	members        []string
+	room           *player.Room
+	sender         *media.Group
+	demoLevels     map[string]int
 }
 
 func (g *playGroup) view(u profile) object {
@@ -39,7 +41,7 @@ func (g *playGroup) view(u profile) object {
 			}
 		}
 	}
-	return object{"id": g.id, "name": "全屋播放", "members": g.members, "player": status, "levels": levels}
+	return object{"id": g.id, "name": "全屋播放", "origin": g.origin, "members": g.members, "player": status, "levels": levels}
 }
 
 func (a *App) canGroup() bool {
@@ -81,6 +83,7 @@ var errChangedGroup = errors.New("播放组合已变化，请重新选择音箱"
 type groupEdit struct {
 	Group    string   `json:"group"`
 	Source   string   `json:"source"`
+	Origin   string   `json:"origin,omitempty"`
 	Members  []string `json:"members"`
 	Play     bool     `json:"play"`
 	Revision uint64   `json:"revision"`
@@ -140,15 +143,7 @@ func (a *App) changeGroup(ctx context.Context, user string, edit groupEdit) erro
 		if old == nil {
 			return errChangedGroup
 		}
-		if old.room.Status().Playing {
-			if err := old.room.Do(ctx, user, player.Action{Kind: "pause"}); err != nil {
-				return err
-			}
-		}
-		a.mu.Lock()
-		a.group = nil
-		a.mu.Unlock()
-		return nil
+		return a.finishGroup(ctx, user, old)
 	}
 
 	var source *player.Room
@@ -162,7 +157,10 @@ func (a *App) changeGroup(ctx context.Context, user string, edit groupEdit) erro
 			return nil
 		}
 	} else {
-		if !slices.Contains(edit.Members, edit.Source) {
+		if edit.Origin == "" {
+			edit.Origin = edit.Source
+		}
+		if !slices.Contains(edit.Members, edit.Source) || !slices.Contains(edit.Members, edit.Origin) {
 			return player.ErrInvalid
 		}
 		source = a.room(edit.Source)
@@ -221,6 +219,7 @@ func (a *App) changeGroup(ctx context.Context, user string, edit groupEdit) erro
 	if old != nil {
 		// Rotate the control ID to reject stale edits from other screens, but
 		// keep the same player, queue, diagnostics and playback clock.
+		g.origin, g.originRevision = old.origin, old.originRevision
 		g.room, g.sender = old.room, old.sender
 		if g.sender != nil {
 			if err := g.sender.ChangeMembers(ctx, g.members); err != nil {
@@ -232,6 +231,7 @@ func (a *App) changeGroup(ctx context.Context, user string, edit groupEdit) erro
 			}
 		}
 	} else {
+		g.origin = edit.Origin
 		seed := source.Snapshot()
 		var device player.Device
 		if a.cfg.Demo {
@@ -246,6 +246,9 @@ func (a *App) changeGroup(ctx context.Context, user string, edit groupEdit) erro
 				return err
 			}
 		}
+	}
+	if i := slices.Index(g.members, g.origin); i >= 0 {
+		g.originRevision = targets[i].Status().Revision
 	}
 	a.mu.Lock()
 	if !a.hasMembers(g) {
@@ -266,6 +269,43 @@ func (a *App) changeGroup(ctx context.Context, user string, edit groupEdit) erro
 	a.group = g
 	a.mu.Unlock()
 	committed = true
+	return nil
+}
+
+// Only an explicit finish hands the live queue back. Shutdown, lost
+// devices and account changes must never start an individual speaker.
+// Caller holds routing, including through the single-speaker resume.
+func (a *App) finishGroup(ctx context.Context, user string, g *playGroup) error {
+	playing := g.room.Status().Playing
+	if playing {
+		if err := g.room.Do(ctx, user, player.Action{Kind: "pause"}); err != nil {
+			return err
+		}
+	}
+	target := a.room(g.origin)
+	if target != nil {
+		// A removed member may have started a separate listening session.
+		status := target.Status()
+		if !status.Playing && status.Revision == g.originRevision && a.conflict(g.origin, nil) == nil {
+			levels := g.demoLevels
+			if g.sender != nil {
+				levels = g.sender.Levels()
+			}
+			volume := status.Volume
+			if level, ok := levels[g.origin]; ok {
+				volume = level
+			}
+			target.AdoptGroup(g.room.Snapshot(), volume)
+			if playing {
+				if err := target.Do(ctx, user, player.Action{Kind: "resume"}); err != nil {
+					target.Notice("已保留全屋进度，续播失败：" + player.Message(err))
+				}
+			}
+		}
+	}
+	a.mu.Lock()
+	a.group = nil
+	a.mu.Unlock()
 	return nil
 }
 

@@ -31,6 +31,10 @@ function accept(next){
   local.dispose();local=new LocalPlayer(next,paint);dismiss();panel.reset()
  }
  if(!stamp||next!==state)stamp=performance.now()
+ if(!next.group&&state.group?.origin&&selected===state.group.id){
+  selected=state.group.origin
+  try{sessionStorage.setItem(key(),selected)}catch{}
+ }
  state=next
  const last=room?.id
  const targets=outputs()
@@ -145,7 +149,7 @@ async function changeGroup(edit){
  waiting='group';flight++;paint()
  try{
   const next=await api('group',edit)
-  selected=next.group?.id||state.group?.members[0]||''
+  selected=next.group?.id||state.group?.origin||''
   try{sessionStorage.setItem(key(),selected)}catch{}
   dismiss();accept(next)
   const only=next.group?.members.length===1&&next.rooms.find(d=>d.id===next.group.members[0])

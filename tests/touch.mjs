@@ -159,6 +159,7 @@ export async function checkTouch(browser,origin){
   assert.equal(actions.length,5,'a sample phrase must not start playback')
   await tap('[data-do=devices]')
   await tap('[data-choice=group]')
+  await tap('#group-list label:last-of-type')
   await tap('#group-form .primary:enabled')
   await el('.room[data-output^="group-"]').waitFor()
   await tap('[data-do=volume]')

@@ -1,6 +1,7 @@
 package home
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -94,8 +95,12 @@ func TestGroupSession(t *testing.T) {
 		t.Fatal("stale group")
 	}
 	send("action", object{"room": g.id, "kind": "resume"}, 404)
-	if !reflect.DeepEqual(one, first.Snapshot()) || !reflect.DeepEqual(two, second.Snapshot()) {
-		t.Fatal("member state changed with group")
+	got, shared := first.Snapshot(), g.room.Snapshot()
+	if !first.Status().Playing || got.Position < shared.Position || got.Volume != 25 || got.Revision <= one.Revision || !reflect.DeepEqual(got.Queue, shared.Queue) {
+		t.Fatal("origin did not continue the shared session")
+	}
+	if !reflect.DeepEqual(two, second.Snapshot()) {
+		t.Fatal("another member lost its own queue")
 	}
 }
 
@@ -163,8 +168,66 @@ func TestGroupCanStartWithOneAndStopExplicitly(t *testing.T) {
 	if err := a.changeGroup(ctx, "demo", groupEdit{Group: g.id, Members: []string{}}); err != nil {
 		t.Fatal(err)
 	}
-	if a.group != nil || !reflect.DeepEqual(original, r.Snapshot()) {
-		t.Fatal("individual queue was overwritten")
+	if a.group != nil || !r.Status().Playing || !reflect.DeepEqual(original.Queue, r.Snapshot().Queue) {
+		t.Fatal("single speaker did not continue")
+	}
+}
+
+func TestGroupReturnsPausedToOriginalSpeaker(t *testing.T) {
+	a, _ := New(Config{Demo: true})
+	ctx := t.Context()
+	change := func(edit groupEdit) {
+		t.Helper()
+		if err := a.changeGroup(ctx, "demo", edit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	origin := a.room("study")
+	first := a.room("living")
+	before := first.Snapshot()
+	change(groupEdit{Members: []string{"living", "study"}, Origin: "study", Source: "living", Revision: before.Revision, Play: true})
+	for _, act := range []player.Action{{Kind: "next"}, {Kind: "mode", Query: "shuffle"}, {Kind: "pause"}, {Kind: "seek", Value: 32789}} {
+		if err := a.action(ctx, a.group.id, "demo", act); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(groupEdit{Group: a.group.id, Source: a.group.id, Members: []string{"living"}})
+	if a.group.view(profile{})["origin"] != "study" {
+		t.Fatal("lost origin after member edit")
+	}
+	shared := a.group.room.Snapshot()
+	change(groupEdit{Group: a.group.id, Members: []string{}})
+	got := origin.Snapshot()
+	if origin.Status().Playing || got.Position != 32789 || !reflect.DeepEqual(got.Queue, shared.Queue) || !reflect.DeepEqual(first.Snapshot(), before) {
+		t.Fatal("wrong destination, playback mode, queue or pause position")
+	}
+}
+
+type unavailableOrigin struct{ voiceOutput }
+
+func (*unavailableOrigin) Push(context.Context, player.Item, int64, bool) (player.Delivery, error) {
+	return player.Delivery{}, context.DeadlineExceeded
+}
+
+func TestGroupKeepsLatestSongIfSpeakerCannotResume(t *testing.T) {
+	a, _ := New(Config{Demo: true})
+	ctx := t.Context()
+	origin, _ := player.Open(a.lib, &unavailableOrigin{}, "")
+	a.players["study"] = origin
+	edit := groupEdit{Source: "living", Origin: "study", Revision: a.room("living").Status().Revision, Members: []string{"living", "study"}, Play: true}
+	if err := a.changeGroup(ctx, "demo", edit); err != nil {
+		t.Fatal(err)
+	}
+	g := a.group
+	if err := a.action(ctx, g.id, "demo", player.Action{Kind: "next"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.changeGroup(ctx, "demo", groupEdit{Group: g.id, Members: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	s := origin.Status()
+	if a.group != nil || s.Playing || s.Problem == "" || s.Current != g.room.Status().Current || s.Position != g.room.Status().Position {
+		t.Fatal("failed delivery lost current song or progress")
 	}
 }
 
