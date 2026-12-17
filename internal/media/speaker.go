@@ -297,6 +297,13 @@ func (s *Speaker) Push(ctx context.Context, it player.Item, ms int64, replace bo
 			return result, err
 		}
 	}
+	return s.pushClip(ctx, it, ms, replace, c, binding, warm, reuse)
+}
+
+// pushClip takes ownership of a verified clip. A rejected local cast can
+// use it directly without resolving the account and downloading it again.
+func (s *Speaker) pushClip(ctx context.Context, it player.Item, ms int64, replace bool, c *Clip, binding int64, warm, reuse bool) (player.Delivery, error) {
+	result := player.Delivery{Volume: -1, SourceFailed: true}
 	committed := false
 	defer func() {
 		if !reuse && !committed {

@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 	"zaiting/internal/music"
 	"zaiting/internal/player"
 )
@@ -131,6 +133,104 @@ func TestLocalSolo(t *testing.T) {
 			default:
 				if !errors.Is(err, cold) || room.Status().Playing || slices.Contains(calls, "resume") != (scenario == "expired") {
 					t.Fatal(err, calls)
+				}
+			}
+		})
+	}
+}
+
+func TestSoloRouting(t *testing.T) {
+	for _, route := range []string{"LAN", "other room", "legacy", "unreachable", "rejected", "lost reply", "group conflict", "cancelled"} {
+		t.Run(route, func(t *testing.T) {
+			var probes, plays atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				cmd := strings.TrimPrefix(r.URL.Path, "/v1/solo/")
+				switch cmd {
+				case "ready":
+					probes.Add(1)
+					if route == "legacy" {
+						w.WriteHeader(400)
+						return
+					}
+					if route == "unreachable" {
+						<-r.Context().Done()
+						return
+					}
+					ids := []string{"other"}
+					if route != "other room" {
+						ids = append(ids, "one")
+					}
+					_ = json.NewEncoder(w).Encode(castState{Devices: ids})
+					return
+				case "play":
+					plays.Add(1)
+					_, _ = io.Copy(io.Discard, r.Body)
+					switch route {
+					case "lost reply":
+						w.WriteHeader(500)
+						return
+					case "rejected":
+						w.WriteHeader(424)
+						return
+					case "group conflict":
+						w.WriteHeader(409)
+						return
+					}
+				}
+				_ = json.NewEncoder(w).Encode(castState{Frames: map[string]uint64{"one": 1}, Levels: map[string]int{"one": 20}, Paused: cmd == "pause"})
+			}))
+			defer srv.Close()
+			b, err := NewMiPlay(srv.URL, strings.Repeat("t", 36))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := &Hub{}
+			mi := &cachedSpeaker{hub: h}
+			opened, resolved := 0, 0
+			resolve := func(context.Context, player.Item) (string, error) { resolved++; return "", nil }
+			speaker := New(mi, h, resolve, "one", "OH1P")
+			speaker.open = func(context.Context, string) (*Clip, error) { opened++; return clip(150), nil }
+			speaker.Binding = func(player.Item) int64 { return 42 }
+			s := b.Solo("one", resolve, speaker.Binding, speaker)
+			defer s.Release()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			if route == "cancelled" {
+				cancel()
+			}
+			it := player.Item{Song: music.Song{ID: "one"}}
+			d, err := s.Push(ctx, it, 0, false)
+			if route == "cancelled" {
+				if err == nil || opened != 0 || len(mi.calls) > 0 || plays.Load() != 0 {
+					t.Fatal("cancelled request delivered")
+				}
+				return
+			}
+			if opened != 1 || resolved != 1 || probes.Load() != 1 {
+				t.Fatal("repeated audio fetch or probe", opened, resolved, probes.Load())
+			}
+			switch route {
+			case "lost reply", "group conflict":
+				if err == nil || d.Interrupted != (route == "lost reply") || len(mi.calls) > 0 || len(mi.streams) > 0 {
+					t.Fatal("unsafe fallback", err, d)
+				}
+			case "LAN":
+				if err != nil || !s.LocalClock() || plays.Load() != 1 || len(mi.calls) > 0 {
+					t.Fatal("not local", err)
+				}
+				if err = s.Pause(ctx); err != nil {
+					t.Fatal(err)
+				}
+				s.SuspendAt(100)
+				if _, err = s.Push(ctx, it, 100, false); err != nil || probes.Load() != 1 || opened != 1 || len(mi.calls) > 0 {
+					t.Fatal("cold resume", err)
+				}
+			default:
+				if err != nil || s.LocalClock() || len(mi.streams) != 1 || (plays.Load() == 1) != (route == "rejected") {
+					t.Fatal("native route", err, plays.Load())
+				}
+				if report, err := s.Report(ctx); err != nil || !report.Playing {
+					t.Fatal("wrong report source", err)
 				}
 			}
 		})

@@ -119,13 +119,13 @@ git switch codex/speaker-volume
 
 要在 Apple 芯片 Mac 上一起验证[妙播发送端](../extras/miplay/README.md)，打包端需要可编译 `aarch64-apple-darwin` 的 Rust 工具链，主机需安装 FFmpeg。设置 `ZAITING_STAGE_MIPLAY=1` 后执行 `pack` 或 `stage`，脚本会从同一次 Git 提交编译主程序和发送端。未设置时沿用普通镜像流程。
 
-可以把 `status` 显示的线上完整提交号填入 `ZAITING_STAGE_BASE`。准备前脚本会验证候选包含该提交，主机也会核对运行版本仍然匹配。全屋播放验证会最多检查三次，至少一次同时发现两台支持妙播的设备才通过。这里没有访问家庭账号，是否已绑定仍需在播放器里确认。
+可以把 `status` 显示的线上完整提交号填入 `ZAITING_STAGE_BASE`。准备前脚本会验证候选包含该提交，主机也会核对运行版本仍然匹配。全屋播放验证会最多检查三次，至少一次发现一台支持妙播的设备才通过。这里没有访问家庭账号，是否已绑定仍需在播放器里确认。
 
 `stage` 先做静音转码自检，再用随机回环端口和一次性密钥启动临时发送端。独立只读容器运行 `-check -miplay`，仅打印发现的妙播设备数量。这个数量不代表绑定状态或试播结果。验证结束后停止临时进程并删除密钥。通过验证的程序和对应源码在主机的 `~/Zaiting/miplay-staged/<完整提交号>/`，不会写入运行中的数据卷，也不会自动启用。可选的发送端需要另行启动和连接。
 
 ### 首次安装 Mac 登录启动项
 
-确认要切换播放器、启用全屋播放，且 Mac 已登录桌面后，可仅为本次 `activate` 设置 `ZAITING_INSTALL_MIPLAY=1`。需要已通过全屋播放验证的同一提交。脚本会核对发送端校验值，在 `~/Zaiting/miplay/` 安装程序、生成私有密钥，并配置[用户登录启动项](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) `local.zaiting.miplay`。首次安装会先验证至少两台已绑定的音箱，再在私有卷中创建 `miplay.json`。已有配置、目录或同名启动项会保留，并停止这次安装。切换后由新容器再次核对已绑定音箱。失败时脚本尝试恢复原镜像并清理本次安装。
+确认要切换播放器、启用全屋播放，且 Mac 已登录桌面后，可仅为本次 `activate` 设置 `ZAITING_INSTALL_MIPLAY=1`。需要已通过全屋播放验证的同一提交。脚本会核对发送端校验值，在 `~/Zaiting/miplay/` 安装程序、生成私有密钥，并配置[用户登录启动项](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) `local.zaiting.miplay`。首次安装会先验证至少一台已绑定的音箱，再在私有卷中创建 `miplay.json`。已有配置、目录或同名启动项会保留，并停止这次安装。切换后由新容器再次核对已绑定音箱。失败时脚本尝试恢复原镜像并清理本次安装。
 
 ### 更新已安装的妙播发送端
 

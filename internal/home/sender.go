@@ -74,8 +74,8 @@ func boundDevices(dir string, ids []string) (int, error) {
 			matched[d.ID] = true
 		}
 	}
-	if len(matched) < 2 {
-		return len(matched), errors.New("未同时发现两台已绑定且支持妙播的音箱")
+	if len(matched) == 0 {
+		return len(matched), errors.New("未发现已绑定且支持妙播的音箱")
 	}
 	return len(matched), nil
 }

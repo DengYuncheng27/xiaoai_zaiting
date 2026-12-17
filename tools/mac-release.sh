@@ -120,10 +120,10 @@ check_sender(){
     count=${result#MiPlay devices: }
     case "$count" in ''|*[!0-9]*) die 'Invalid sender discovery result';; esac
     echo "MiPlay devices: $count"
-    if [ "$count" -ge 2 ]; then break; fi
+    if [ "$count" -ge 1 ]; then break; fi
     if [ "$attempt" != 3 ]; then sleep 1; fi
   done
-  [ "$count" -ge 2 ] || die 'Fewer than two MiPlay receivers found. Check the speakers and the host network before staging with MiPlay.'
+  [ "$count" -ge 1 ] || die 'No MiPlay receivers found. Check the speakers and the host network before staging with MiPlay.'
   stop_probe
 }
 # The candidate, not the older running image, knows how to configure a new
@@ -181,12 +181,12 @@ install_sender(){
   for attempt in 1 2 3; do
     if sender_config http://host.docker.internal:18563; then
       new_config=yes
-      echo 'MiPlay login agent ready. Verified two or more bound receivers.'
+      echo 'MiPlay login agent ready. Verified at least one bound receiver.'
       return 0
     fi
     if [ "$attempt" != 3 ]; then sleep 1; fi
   done
-  die 'Could not safely configure MiPlay for two bound speakers'
+  die 'Could not safely configure MiPlay for a bound speaker'
 }
 start_sender(){
   : > "$runtime/ready" || die 'Cannot reset the sender readiness check'
@@ -333,7 +333,7 @@ docker tag "$old" zaiting:switch-from
 restore=$old
 start "$next" || exit 1
 if [ -n "$new_runtime" ] || [ -n "$updating" ]; then
-  compose exec -T app /zaiting -data /data -check -miplay-install || die 'The new app could not reach two bound speakers'
+  compose exec -T app /zaiting -data /data -check -miplay-install || die 'The new app could not reach a bound speaker'
 fi
 docker tag "$old" zaiting:previous
 restore=

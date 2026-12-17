@@ -62,7 +62,6 @@ type App struct {
 	outputs     *output.Hub
 	players     map[string]*player.Room
 	makeDevice  func(speaker) player.Device
-	localSound  string
 	streams     http.Handler
 	voice       map[string]string
 	host        string
@@ -129,10 +128,6 @@ func New(c Config) (*App, error) {
 	}
 	if !c.PairOnly && c.MiPlay != nil {
 		a.outputs = c.MiPlay.Outputs
-		if err := store.Load(filepath.Join(c.Dir, "sound2pro.json"), &a.localSound); err != nil {
-			slog.Warn("未启用 Sound 2 Pro 本地播放，请检查设备配置")
-			a.localSound = ""
-		}
 	}
 	return a, nil
 }
@@ -185,13 +180,11 @@ func (a *App) openRoom(d speaker) error {
 	if a.makeDevice == nil || a.players[d.ID] != nil {
 		return nil
 	}
-	open, device := player.Open, a.makeDevice(d)
-	if a.localSound != "" && a.localSound == d.ID && strings.EqualFold(d.Hardware, "OH1P") && a.cfg.MiPlay.HasSender() {
-		open = player.OpenOutput
+	device := a.makeDevice(d)
+	if a.cfg.MiPlay.HasSender() {
 		device = a.cfg.MiPlay.Solo(d.ID, a.Resolve, a.MusicBinding, device)
-		slog.Info("Sound 2 Pro 已启用局域网妙播")
 	}
-	p, err := open(a.lib, device, filepath.Join(a.cfg.Dir, "room-"+d.ID+".json"))
+	p, err := player.Open(a.lib, device, filepath.Join(a.cfg.Dir, "room-"+d.ID+".json"))
 	if err != nil {
 		return err
 	}

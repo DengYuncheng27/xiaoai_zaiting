@@ -11,7 +11,7 @@ import (
 	"zaiting/internal/store"
 )
 
-func TestFirstSenderRequiresTwoBoundSpeakersAndOwnsOnlyItsConfig(t *testing.T) {
+func TestFirstSenderRequiresOneBoundSpeakerAndOwnsOnlyItsConfig(t *testing.T) {
 	dir := t.TempDir()
 	token := strings.Repeat("p", 64)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,17 +30,21 @@ func TestFirstSenderRequiresTwoBoundSpeakersAndOwnsOnlyItsConfig(t *testing.T) {
 	if _, err := CheckBoundSender(dir); err == nil {
 		t.Fatal("unexpected sender")
 	}
-	set(speaker{ID: "a"}, speaker{ID: "a"}, speaker{ID: "absent"})
+	set(speaker{ID: "absent"})
 	if err := InstallSender(dir, srv.URL, strings.NewReader(token)); err == nil {
 		t.Fatal("duplicate or unbound receivers were counted")
 	}
 	if b, err := LoadSender(dir); b != nil || err != nil {
 		t.Fatal("failed install wrote settings")
 	}
-	set(speaker{ID: "a"}, speaker{ID: "b"})
+	set(speaker{ID: "a"}, speaker{ID: "a"}, speaker{ID: "absent"})
 	if err := InstallSender(dir, srv.URL, strings.NewReader(token+"\n")); err != nil {
 		t.Fatal(err)
 	}
+	if n, err := CheckBoundSender(dir); err != nil || n != 1 {
+		t.Fatal("single speaker install", n, err)
+	}
+	set(speaker{ID: "a"}, speaker{ID: "b"})
 	if n, err := CheckBoundSender(dir); err != nil || n != 2 {
 		t.Fatal("bad bound count", n, err)
 	}

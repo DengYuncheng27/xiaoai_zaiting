@@ -467,11 +467,14 @@ impl Bridge {
             let ids = field(req, "X-Members");
             let members = match select(&self.known(), ids) {
                 Ok(m) => m,
+                Err(_) if solo => {
+                    select(&self.cached.as_ref().ok_or(424u16)?.1, ids).map_err(|_| 424u16)?
+                }
                 Err(_) => select(self.devices()?, ids)?,
             };
             let mut bytes = vec![0; n];
             req.as_reader().read_exact(&mut bytes).map_err(|_| 400u16)?;
-            let mut track = Track::open(bytes).map_err(|_| 422u16)?;
+            let mut track = Track::open(bytes).map_err(|_| if solo { 424u16 } else { 422u16 })?;
             if solo {
                 if members.len() != 1 {
                     return Err(409);
@@ -490,8 +493,13 @@ impl Bridge {
             } else {
                 self.active.take();
                 self.stopped = None;
-                self.active =
-                    Some(Active::start(&key, members, track).inspect_err(|_| self.cached = None)?);
+                self.active = Some(
+                    Active::start(&key, members, track)
+                        .inspect_err(|_| self.cached = None)
+                        // A failed start has closed every attempted socket. Only a
+                        // cold solo request may safely try another transport.
+                        .map_err(|e| if solo { 424 } else { e })?,
+                );
             }
             let result = self.active.as_mut().unwrap().status();
             if result.is_err() {
@@ -566,6 +574,110 @@ impl Bridge {
     }
 }
 
+// Discovery must never sit in front of pause/resume in the HTTP loop.
+// Keep only freshly confirmed mappings. No music or accounts are involved.
+type Snapshot = Option<(Instant, Devices)>;
+fn nearby(local: Ipv4Addr) -> Arc<Mutex<Snapshot>> {
+    let cache = Arc::new(Mutex::new(None));
+    let writer = Arc::clone(&cache);
+    std::thread::spawn(move || {
+        let mut last = Devices::new();
+        loop {
+            if let Ok(mut found) = browse(local) {
+                let _ = confirm_missing(local, &last, &mut found);
+                last = found.clone();
+                *writer.lock().unwrap() = Some((Instant::now(), found));
+            }
+            std::thread::sleep(if last.is_empty() {
+                Duration::from_secs(4)
+            } else {
+                Duration::from_secs(15)
+            });
+        }
+    });
+    cache
+}
+
+#[derive(Default)]
+struct Rooms(BTreeMap<String, Bridge>);
+impl Rooms {
+    fn expire(&mut self) {
+        self.0.retain(|_, b| {
+            b.expire();
+            b.active.is_some() || !b.known().is_empty()
+        });
+    }
+
+    fn handle(
+        &mut self,
+        group: &mut Bridge,
+        req: &mut Request,
+        nearby: &Mutex<Snapshot>,
+    ) -> Result<Value> {
+        let ids = field(req, "X-Members").to_owned();
+        if !req.url().starts_with("/v1/solo/") {
+            if req.method() == &Method::Post && matches!(req.url(), "/v1/play" | "/v1/members") {
+                // Validate the entire selection before releasing any paused cast.
+                if ids.split(',').any(|id| {
+                    self.0
+                        .get(id)
+                        .and_then(|b| b.active.as_ref())
+                        .is_some_and(|a| !a.paused)
+                }) {
+                    return Err(409);
+                }
+                for id in ids.split(',') {
+                    self.0.remove(id);
+                }
+            }
+            return group.handle(req, false);
+        }
+        let snapshot = nearby
+            .lock()
+            .map_err(|_| 503u16)?
+            .clone()
+            .filter(|(at, _)| at.elapsed() < Duration::from_secs(35));
+        if req.method() == &Method::Get
+            && matches!(req.url(), "/v1/solo/ready" | "/v1/solo/devices")
+        {
+            let (_, devices) = snapshot.ok_or(503u16)?;
+            return Ok(json!({"devices": devices.keys().collect::<Vec<_>>()}));
+        }
+        if req.method() == &Method::Post && req.url() == "/v1/solo/play" {
+            if ids.len() != 16 || !ids.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(400);
+            }
+            if group
+                .active
+                .as_ref()
+                .is_some_and(|a| a.members.contains_key(&ids))
+            {
+                return Err(409);
+            }
+            if !self.0.contains_key(&ids) && self.0.len() >= 8 {
+                return Err(424);
+            }
+            let slot = self.0.entry(ids).or_insert_with(|| Bridge {
+                local: group.local,
+                cached: None,
+                stopped: None,
+                active: None,
+            });
+            slot.cached = snapshot;
+            return slot.handle(req, true);
+        }
+        // Commands carry a random stream key. An obsolete pause or stop
+        // cannot reach a replacement song or a different room.
+        let key = field(req, "X-Stream");
+        let slot = self
+            .0
+            .values_mut()
+            .find(|b| b.active.as_ref().is_some_and(|a| a.key == key))
+            .ok_or(404u16)?;
+        slot.handle(req, true)
+    }
+}
+
 pub fn serve() -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let key_file = env::var_os("ZAITING_MIPLAY_TOKEN_FILE");
     let token = match &key_file {
@@ -603,7 +715,9 @@ pub fn serve() -> std::result::Result<(), Box<dyn std::error::Error + Send + Syn
         stopped: None,
         active: None,
     };
-    let (mut bridge, mut solo) = (create(), create());
+    let mut bridge = create();
+    let mut solo = Rooms::default();
+    let nearby = nearby(local);
     eprintln!("在听 · 妙播发送端已启动（本机端口 {bound}）");
     loop {
         bridge.expire();
@@ -614,27 +728,7 @@ pub fn serve() -> std::result::Result<(), Box<dyn std::error::Error + Send + Syn
         let result = if field(&req, "Authorization") != authorization {
             Err(403)
         } else {
-            let single = req.url().starts_with("/v1/solo/");
-            let (here, other) = if single {
-                (&mut solo, &mut bridge)
-            } else {
-                (&mut bridge, &mut solo)
-            };
-            let overlap = req.method() == &Method::Post
-                && matches!(req.url(), "/v1/solo/play" | "/v1/play" | "/v1/members")
-                && other.active.as_ref().is_some_and(|a| {
-                    field(&req, "X-Members")
-                        .split(',')
-                        .any(|id| a.members.contains_key(id))
-                });
-            if overlap && other.active.as_ref().is_some_and(|a| !a.paused) {
-                Err(409)
-            } else {
-                if overlap {
-                    other.active.take();
-                }
-                here.handle(&mut req, single)
-            }
+            solo.handle(&mut bridge, &mut req, &nearby)
         };
         let (code, body) = match result {
             Ok(value) => (200, value),
@@ -651,6 +745,50 @@ pub fn serve() -> std::result::Result<(), Box<dyn std::error::Error + Send + Syn
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn solo_snapshot_and_room_isolation() {
+        use tiny_http::TestRequest;
+        let a = "0123456789abcdef";
+        let b = "fedcba9876543210";
+        let device = Devices::from([(a.into(), Ipv4Addr::LOCALHOST)]);
+        let create = || Bridge {
+            local: Ipv4Addr::UNSPECIFIED,
+            cached: None,
+            active: None,
+            stopped: None,
+        };
+        let mut group = create();
+        let mut rooms = Rooms::default();
+        let snapshot = Mutex::new(Some((Instant::now(), device.clone())));
+        let ready = || TestRequest::new().with_path("/v1/solo/ready").into();
+        assert_eq!(
+            rooms.handle(&mut group, &mut ready(), &snapshot),
+            Ok(json!({"devices":[a]}))
+        );
+        let play = |id: &str| {
+            TestRequest::new()
+                .with_method(Method::Post)
+                .with_path("/v1/solo/play")
+                .with_header(Header::from_bytes("X-Members", id).unwrap())
+                .with_header(Header::from_bytes("X-Stream", "1".repeat(32)).unwrap())
+                .with_body("test")
+                .into()
+        };
+        let mut first = create();
+        first.stopped = Some((Instant::now(), device.clone()));
+        rooms.0.insert(a.into(), first);
+        assert_eq!(rooms.handle(&mut group, &mut play(b), &snapshot), Err(424));
+        assert_eq!(
+            rooms.handle(&mut group, &mut play(&format!("{a},{b}")), &snapshot),
+            Err(400)
+        );
+        rooms.expire();
+        assert_eq!(rooms.0.len(), 1);
+        assert_eq!(rooms.0[a].known(), device);
+        *snapshot.lock().unwrap() = Some((Instant::now() - Duration::from_secs(60), device));
+        assert_eq!(rooms.handle(&mut group, &mut ready(), &snapshot), Err(503));
+    }
+
     #[test]
     fn direct_reply_must_advertise_miplay_and_match_the_original_receiver() {
         let mut packet = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0];

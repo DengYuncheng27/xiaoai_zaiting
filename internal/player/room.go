@@ -626,6 +626,9 @@ func (r *Room) play(ctx context.Context, s Snapshot, replace bool, a Action, cor
 				delivery.Interrupted, err = true, ctx.Err()
 			}
 			if err == nil {
+				if clock, ok := r.device.(interface{ LocalClock() bool }); ok {
+					r.localClock = clock.LocalClock()
+				}
 				s.Position = delivery.Offset
 				if delivery.Volume >= 0 {
 					s.Volume = delivery.Volume

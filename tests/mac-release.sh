@@ -104,7 +104,8 @@ docker(){
   'run --rm -i --read-only --cap-drop=ALL --security-opt=no-new-privileges built -check -miplay http://host.docker.internal:39017')
     read -r key
     [ "${#key}" -eq 64 ] && [ "${fail:-}" != discovery ] || return 1
-    if [ "${fail:-}" = single ]; then echo 'MiPlay devices: 1'
+    if [ "${fail:-}" = empty ]; then echo 'MiPlay devices: 0'
+    elif [ "${fail:-}" = single ]; then echo 'MiPlay devices: 1'
     elif [ ! -f discovered ]; then touch discovered; echo 'MiPlay devices: 0'
     else echo 'MiPlay devices: 2'; fi;;
   'rm -f isolated') touch stopped;;
@@ -140,10 +141,13 @@ if stage outdated >/dev/null 2>&1; then exit 1; fi
 with_sender=yes
 fail=discovery
 if stage rev >/dev/null 2>&1; then exit 1; fi
-fail=single
+fail=empty
 if stage rev >/dev/null 2>&1; then exit 1; fi
 unset fail
 [ ! -f staged ] && [ ! -e ../miplay-staged/rev ] && [ -f stopped ] || exit 1
+fail=single
+stage rev
+unset fail
 stage rev
 [ -x ../miplay-staged/rev/zaiting-miplay ] && [ -f discovered ] && [ -f staged ] || exit 1
 [ ! -e ../miplay-staged/rev/probe.key ] && [ ! -f changes ] && [ ! -e ../.release-lock ] || exit 1

@@ -31,11 +31,12 @@ type MiPlay struct {
 }
 
 var (
-	ErrBridge    = errors.New("无法连接全屋播放发送端，请检查主机上的妙播服务")
-	ErrDiscovery = errors.New("妙播发送端无法查找音箱，请检查主机的局域网权限和网络连接")
-	ErrGroup     = errors.New("未找到所选音箱，请确认它们在线且支持妙播")
-	ErrConnect   = errors.New("音箱没有全部连接成功，请检查妙播连接后重试")
-	ErrSession   = errors.New("全屋播放已断开，请重新播放")
+	errNoReceiver = errors.New("妙播未连接音箱")
+	ErrBridge     = errors.New("无法连接全屋播放发送端，请检查主机上的妙播服务")
+	ErrDiscovery  = errors.New("妙播发送端无法查找音箱，请检查主机的局域网权限和网络连接")
+	ErrGroup      = errors.New("未找到所选音箱，请确认它们在线且支持妙播")
+	ErrConnect    = errors.New("音箱没有全部连接成功，请检查妙播连接后重试")
+	ErrSession    = errors.New("全屋播放已断开，请重新播放")
 )
 
 func NewMiPlay(base, token string) (*MiPlay, error) {
@@ -77,7 +78,7 @@ func (b *MiPlay) call(ctx context.Context, q castRequest) (castState, error) {
 		return result, ErrBridge
 	}
 	method := http.MethodPost
-	if q.cmd == "devices" || q.cmd == "status" {
+	if q.cmd == "ready" || q.cmd == "devices" || q.cmd == "status" {
 		method = http.MethodGet
 	}
 	req, err := http.NewRequestWithContext(ctx, method, b.base+q.cmd, q.data)
@@ -111,6 +112,8 @@ func (b *MiPlay) call(ctx context.Context, q castRequest) (castState, error) {
 		return result, ErrSession
 	case 409:
 		return result, ErrGroup
+	case 424:
+		return result, errNoReceiver
 	case 422:
 		return result, errors.New("音频转换失败，请检查妙播发送端的 FFmpeg")
 	case 502:
