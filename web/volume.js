@@ -3,10 +3,42 @@ import {pushLayer} from './layers.js'
 import {rangeEvents} from './seek.js'
 import {icon} from './icons.js'
 
+export function drawLevel(input,value){
+ const text=value==null?'—':value+'%'
+ if(+input.value!==(value??0))input.value=value??0
+ if(input.getAttribute('aria-valuetext')===text)return
+ input.style.setProperty('--progress',input.value+'%')
+ input.setAttribute('aria-valuetext',text)
+ $('output',input.parentElement).textContent=text
+}
+
 // Volume belongs to the selected output, even if the active song changes.
 // Do not turn an unknown level into a real adjustment without confirmation.
 export function createVolume(getRoom,send){
- let active
+ let active,draining
+ const pending=[]
+ // Serialize writes across popover lifetimes. A master setting supersedes
+ // all unsent edits, a member setting only supersedes its own previous edit.
+ function adjust(action){
+  const id=getRoom().id
+  for(let i=pending.length-1;i>0;i--){
+   if(!action.source||pending[i].source===action.source)pending.splice(i,1)
+  }
+  pending.push(action)
+  return draining??=flush(id)
+ }
+ async function flush(id){
+  try{
+   while(pending.length&&getRoom()?.id===id){
+    await send(pending[0])
+    pending.shift()
+   }
+  }finally{
+   pending.length=0
+   draining=null
+   sync()
+  }
+ }
  function place(){
   if(!active)return
   const {button,el,close}=active
@@ -19,27 +51,22 @@ export function createVolume(getRoom,send){
   el.style.top=Math.max(y+8,box.top-el.offsetHeight-19)+'px'
   el.style.setProperty('--tip',(center-left)+'px')
  }
- function draw(input){
-  input.style.setProperty('--progress',input.value+'%')
-  input.setAttribute('aria-valuetext',input.value+'%')
-  $('output',input.parentElement).textContent=input.value+'%'
- }
  function sync(){
   if(!active)return
   const {id,input,button,close}=active
   const room=getRoom()
   if(id!==room.id||!button.isConnected){close();return}
   if(active.editing||active.saving)return
+  if(pending.length){drawLevel(input,pending.at(-1).value);return}
   if(room.player.volume>=0){
-   input.value=room.player.volume
-   draw(input)
+   drawLevel(input,room.player.volume)
   }
  }
  async function apply(input){
   const panel=active
   if(!panel||input!==panel.input||panel.id!==getRoom().id||panel.saving)return
-  panel.saving=true
   const focus=document.activeElement===input
+  panel.saving=true
   input.disabled=true
   panel.confirm.disabled=true
   try{
@@ -56,12 +83,12 @@ export function createVolume(getRoom,send){
  }
  rangeEvents(document,'#quick-level',{
   begin(){if(active)active.editing=true},
-  preview:draw,
+  preview:input=>drawLevel(input,+input.value),
   commit(input){
    if(active?.input!==input)return
    active.editing=false
    if(active.unknown)active.confirm.disabled=false
-   else apply(input)
+   else adjust({kind:'volume',value:+input.value})
   },
   cancel(input){
    if(active?.input!==input)return
@@ -98,7 +125,7 @@ export function createVolume(getRoom,send){
    button.setAttribute('aria-expanded','false')
   })
   active={el,input,confirm,button,close,unknown,id:room.id}
-  draw(input)
+  drawLevel(input,+input.value)
   sync()
   place()
   if(keyboard)input.focus({preventScroll:true})
@@ -118,5 +145,5 @@ export function createVolume(getRoom,send){
   window.addEventListener('scroll',place,opts)
   window.visualViewport?.addEventListener('resize',place,opts)
  }
- return {open,sync}
+ return {open,sync,adjust,pending,idle:()=>draining}
 }

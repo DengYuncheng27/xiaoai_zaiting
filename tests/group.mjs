@@ -58,10 +58,40 @@ export async function checkGroup(ctx,url,root){
   await other.reload()
   await other.locator('.room[data-output^="group-"]').waitFor()
   await button('volume').click()
-  await p.locator('#gvol-0').fill('30')
+  // Hold a real response while dragging and changing direction. The old
+  // acknowledgement must never hide the thumbs or replace the newer value.
+  const gate=Promise.withResolvers(),started=p.waitForRequest('**/api/action')
+  const writes=[]
+  await p.route('**/api/action',async route=>{
+   writes.push(route.request().postDataJSON().value)
+   if(writes.length===1)await gate.promise
+   await route.continue()
+  })
+  const levels=()=>p.locator('.group-levels input').evaluateAll(nodes=>nodes.map(i=>i.disabled?null:+i.value))
+  const master=p.locator('#gvol-0'),box=await master.boundingBox()
+  assert.ok(box.height>=44)
+  const y=box.y+box.height/2
+  await p.mouse.click(box.x+box.width*.7,y)
+  await started
+  const first=await levels()
+  assert.ok(first.every(v=>v>60&&v===first[0]))
+  await p.mouse.move(box.x+box.width*.7,y)
+  await p.mouse.down()
+  await p.mouse.move(box.x+box.width*.2,y,{steps:12})
+  const drag=await levels()
+  assert.ok(drag.every(v=>v>10&&v<30&&v===drag[0]))
+  assert.equal(writes.length,1)
+  await p.mouse.up()
+  await master.fill('30')
   await p.waitForFunction(()=>document.querySelector('#gvol-2')?.value==='30')
   await p.locator('#gvol-2').fill('42')
   await p.waitForFunction(()=>document.querySelector('#gvol-0')?.value==='36')
+  assert.deepEqual(await levels(),[36,30,42])
+  gate.resolve()
+  await p.waitForFunction(()=>document.querySelector('#hero [data-do=volume]').ariaLabel.endsWith(' 36'))
+  assert.deepEqual(writes,[first[0],30,42])
+  assert.deepEqual(await levels(),[36,30,42])
+  await p.unroute('**/api/action')
   await checkFit()
   await p.screenshot({path:root+'/group-volume.png'})
   await other.locator('[data-do="volume"]:visible').first().click()

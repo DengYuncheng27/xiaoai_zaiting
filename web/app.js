@@ -57,7 +57,7 @@ function playhead(p){
 let frame=0,lastWord=-Infinity,lastDeck=-Infinity
 function tick(now){
  frame=0
- if(document.hidden||waiting||(!connected&&!room.local))return
+ if(document.hidden||(waiting&&waiting!=='volume')||(!connected&&!room.local))return
  const reading=panel.lines?.[0]?.at!=null&&!panel.root.hidden&&!panel.el.hidden&&!sheet.open
  if(now-lastDeck>=300||reading&&now-lastWord>=32){
   const p=room.player
@@ -74,16 +74,17 @@ function tick(now){
 function paint(){
  if(!room||!local||!$('#hero'))return
  const dragging=scrubbing()
- render({...state,rooms:outputs()},room,waiting,connected)
+ const busy=waiting==='volume'?'':waiting
+ render({...state,rooms:outputs()},room,busy,connected)
  panel.update(room,state.demo)
  const p=room.player
  if(!dragging)position(playhead(p))
- if(!frame&&p.playing&&!p.buffering&&!waiting&&!document.hidden)frame=requestAnimationFrame(tick)
- syncQueue(room,waiting,connected)
+ if(!frame&&p.playing&&!p.buffering&&!busy&&!document.hidden)frame=requestAnimationFrame(tick)
+ syncQueue(room,busy,connected)
  syncGroupVolume()
  syncDeviceMenu()
  syncOutputPanel()
- library.sync(room,state,waiting)
+ library.sync(room,state,busy)
  volume.sync()
  syncSaves(room.player.current.song,state,connected,library)
 }
@@ -118,6 +119,11 @@ const openProfiles=()=>profilePicker(state,selectProfile,refresh)
 const openMusic=()=>profileMusic(state,refresh)
 const connectMusic=()=>state.profile?(canLink(state)?openMusic():openProfiles()):openSettings()
 async function send(a){
+ if(waiting==='volume'&&volume.idle()){
+  const id=room.id
+  await volume.idle()
+  if(room?.id!==id)return false
+ }
  if(waiting)return false
  if(!room){openSettings();return false}
  if(room.offline&&['start','resume','previous','next','volume'].includes(a.kind)){
@@ -205,7 +211,7 @@ async function handle(kind,button,keyboard=false){
  }
  if(kind==='volume'){
   if(room.fixedVolume){toast('请使用这台 DLNA 设备的音量键');return}
-  if(room.members)groupVolume(state,room,send,()=>room)
+  if(room.members)groupVolume(state,room,volume,()=>room)
   else volume.open(button,keyboard)
   return
  }

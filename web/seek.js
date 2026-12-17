@@ -9,6 +9,7 @@ export function rangeEvents(root,selector,{begin,preview,commit,cancel,signal}){
  const settled=new WeakSet()
  root.addEventListener('pointerdown',e=>{
   if(!valid(e.target)||e.button!==0||!e.isPrimary)return
+  if(pointer)end(pointer,!pointer.released)
   settled.delete(e.target)
   pointer={input:e.target,id:e.pointerId,changed:false}
   begin?.(e.target)
@@ -34,7 +35,12 @@ export function rangeEvents(root,selector,{begin,preview,commit,cancel,signal}){
  }
  window.addEventListener('pointerup',e=>{
   const p=pointer
-  if(p&&p.id===e.pointerId)setTimeout(()=>end(p,false),0)
+  if(!p||p.id!==e.pointerId)return
+  // Finish before the next input can overwrite this gesture. WebKit taps
+  // can deliver their first input only after pointerup.
+  p.released=true
+  if(p.changed)end(p,false)
+  else setTimeout(()=>end(p,false),0)
  },{signal})
  window.addEventListener('pointercancel',e=>{
   if(pointer?.id===e.pointerId)end(pointer,true)

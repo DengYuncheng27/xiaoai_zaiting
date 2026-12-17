@@ -266,7 +266,7 @@ summary{cursor:pointer;padding:8px 0;color:var(--muted);font-size:13px}
  .track{gap:8px}
  .member-head{gap:6px}
 }
-.vol input{min-width:0;height:44px}
+.vol input{min-width:0;height:44px;-webkit-tap-highlight-color:transparent;touch-action:none}
 .vol output{flex:none}
 #quick-level:focus-visible{outline-width:2px;outline-offset:-3px}
 .setting-row[data-do=diagnostics]{margin-top:10px;border-top:1px solid var(--line);border-radius:0}

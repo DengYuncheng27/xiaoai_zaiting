@@ -1,6 +1,7 @@
 import {$,api,esc,panel,sheet,toast} from './ui.js'
 import {icon,outputIcon} from './icons.js'
 import {voiceLabel,standalone} from './format.js'
+import {drawLevel} from './volume.js'
 import {rangeEvents} from './seek.js'
 
 export function groupPanel(state,room,change,calibrate){
@@ -105,7 +106,7 @@ export function groupPanel(state,room,change,calibrate){
 let refreshLevels
 export function syncGroupVolume(){refreshLevels?.()}
 
-export function groupVolume(state,group,send,current){
+export function groupVolume(state,group,volume,current){
  if(!group.player.playing&&!state.demo){
   panel('全屋音量','<p>开始播放后可以调节音量。</p>')
   return
@@ -121,38 +122,44 @@ export function groupVolume(state,group,send,current){
    refreshLevels=null
   })
  const root=$('.group-levels',sheet)
- let adjusting=false
- const preview=input=>{
-  input.style.setProperty('--progress',input.value+'%')
-  $('output',input.parentElement).textContent=input.value+'%'
- }
- function sync(){
+ const inputs=[...root.querySelectorAll('input')]
+ let editing=false
+ function sync(draft){
   const g=current()
-  if(!root.isConnected||g?.id!==group.id||adjusting)return
+  if(!root.isConnected||g?.id!==group.id||(editing&&!draft))return
   const paused=!g.player.playing&&!state.demo
-  const missing=g.members.some(id=>g.levels?.[id]==null)
+  const levels={...g.levels}
+  const missing=g.members.some(id=>levels[id]==null||levels[id]<0)
   const note=$('.level-note',sheet)
   note.hidden=solo&&!paused&&!missing
-  note.textContent=paused?'恢复播放后可以调节音量。':missing?(solo?'音箱暂时断开。':'有音箱暂时断开，可以单独调节在线音箱。'):'调节全部音箱时，每台会设为相同音量。'
-  for(const input of root.querySelectorAll('input')){
-   const id=input.dataset.member,v=id?g.levels?.[id]:g.player.volume
-   input.disabled=paused||(!id&&missing)||v==null||v<0
-   input.value=input.disabled?0:v
-   preview(input)
-   if(input.disabled)$('output',input.parentElement).textContent='—'
+  const message=paused?'恢复播放后可以调节音量。':missing?(solo?'音箱暂时断开。':'有音箱暂时断开，可以单独调节在线音箱。'):'调节全部音箱时，每台会设为相同音量。'
+  if(note.textContent!==message)note.textContent=message
+  // Overlay newer edits on each acknowledgement, including a drag in progress.
+  for(const {source,value} of draft?[...volume.pending,draft]:volume.pending){
+   for(const id of g.members){
+    if((!source||source===id)&&levels[id]!=null&&levels[id]>=0)levels[id]=value
+   }
+  }
+  const mean=missing?null:Math.round(g.members.reduce((sum,id)=>sum+levels[id],0)/g.members.length)
+  for(const input of inputs){
+   const id=input.dataset.member,v=id?levels[id]:mean
+   input.disabled=paused||v==null||v<0
+   drawLevel(input,input.disabled?null:v)
   }
  }
  refreshLevels=sync
  sync()
- const reset=()=>{adjusting=false;sync()}
+ const action=input=>({kind:'volume',source:input.dataset.member,value:+input.value})
  rangeEvents(root,'input[type=range]',{
-  signal:cleanup.signal,preview,cancel:reset,begin(){adjusting=true},
+  signal:cleanup.signal,
+  begin(){editing=true},
+  preview(input){sync(action(input))},
+  cancel(){editing=false;sync()},
   async commit(input){
+   editing=false
    if(!root.isConnected||current()?.id!==group.id)return
-   adjusting=true
-   for(const b of root.querySelectorAll('input'))b.disabled=true
-   try{await send({kind:'volume',source:input.dataset.member,value:Number(input.value)})}
-   finally{reset()}
+   await volume.adjust(action(input))
+   sync()
   }
  })
 }

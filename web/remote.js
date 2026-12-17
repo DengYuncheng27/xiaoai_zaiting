@@ -143,8 +143,8 @@ export function render(s,room,busy,online) {
   $('.atmosphere').innerHTML=song.cover?artwork(song):''
  }
  $('h1',hero).dataset.long=(song.title||'').length>16?'yes':'no'
- const waiting=busy||p.busy
- const updating=['volume','mode','finish','remove','enqueue'].includes(waiting)
+ const waiting=busy||(p.busy==='volume'?'':p.busy)
+ const updating=['mode','finish','remove','enqueue'].includes(waiting)
  const disconnected=room.bus==='bluetooth'?'蓝牙已离线':'设备已离线'
  const state=room.offline?disconnected:online?playbackText(p,updating?'':waiting):'连接中断'
  hero.classList.toggle('playing',statusCode==='playing')
