@@ -3,7 +3,9 @@ package player
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -69,6 +71,7 @@ type Room struct {
 	lib        music.Library
 	device     Device // nil is a silent timeline
 	path       string
+	save       func(string, any) error
 	now        func() time.Time
 	// Only op may perform I/O or mutate playback. mu never spans network I/O,
 	// so status and other rooms stay available during a slow hand-off.
@@ -80,8 +83,9 @@ type Room struct {
 	mu            sync.RWMutex
 	snap          Snapshot
 	since         time.Time
-	busy, problem string
-	lastSave      time.Time
+	busy, problem  string
+	persistProblem string
+	lastSave       time.Time
 	lastReport    time.Time
 	endSince      time.Time
 	tailAt        time.Time // one extra status check just inside a known silent tail
@@ -247,13 +251,43 @@ func Message(err error) string {
 	}
 	return err.Error()
 }
+func persistMessage(err error) string {
+	switch {
+	case isDiskFull(err):
+		return "进度无法保存，数据目录所在磁盘空间不足"
+	case errors.Is(err, os.ErrPermission):
+		return "进度无法保存，请检查数据目录的写入权限"
+	default:
+		return "进度无法保存，请检查数据目录状态"
+	}
+}
 func (r *Room) Notice(s string)       { r.mu.Lock(); r.problem = s; r.mu.Unlock() }
 func (r *Room) working(action string) { r.mu.Lock(); r.busy = action; r.problem = ""; r.mu.Unlock() }
 func (r *Room) persist() {
-	if err := store.Save(r.path, persisted{Snapshot: r.Snapshot(), Recent: r.recent}); err != nil {
-		r.Notice("进度无法保存，请检查数据目录的写入权限")
+	save := r.save
+	if save == nil {
+		save = store.Save
+	}
+	if err := save(r.path, persisted{Snapshot: r.Snapshot(), Recent: r.recent}); err != nil {
+		msg := persistMessage(err)
+		r.mu.Lock()
+		changed := r.persistProblem != msg
+		r.persistProblem = msg
+		r.problem = msg
+		r.mu.Unlock()
+		if changed {
+			slog.Warn("保存播放进度失败", "err", err)
+		}
 		return
 	}
+	r.mu.Lock()
+	if r.persistProblem != "" {
+		if r.problem == r.persistProblem {
+			r.problem = ""
+		}
+		r.persistProblem = ""
+	}
+	r.mu.Unlock()
 	r.lastSave = r.now()
 }
 func (r *Room) Save() { r.op.Lock(); defer r.op.Unlock(); r.persist() }

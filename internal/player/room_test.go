@@ -3,6 +3,7 @@ package player
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -277,5 +278,35 @@ func TestRecentSurvivesListChanges(t *testing.T) {
 	}
 	if len(r.Recent("another")) != 0 {
 		t.Fatal("leaked a personal history")
+	}
+}
+func TestPersistNoticeAndRecovery(t *testing.T) {
+	r, _ := demo(t)
+	var saveErr error
+	r.save = func(string, any) error { return saveErr }
+
+	saveErr = os.ErrPermission
+	r.Save()
+	if got := r.Status().Problem; got != "进度无法保存，请检查数据目录的写入权限" {
+		t.Fatalf("permission notice = %q", got)
+	}
+
+	saveErr = nil
+	r.Save()
+	if got := r.Status().Problem; got != "" {
+		t.Fatalf("expected save recovery to clear notice, got %q", got)
+	}
+
+	saveErr = errors.New("io failed")
+	r.Save()
+	if got := r.Status().Problem; got != "进度无法保存，请检查数据目录状态" {
+		t.Fatalf("generic save notice = %q", got)
+	}
+
+	r.Notice("其他播放提示")
+	saveErr = nil
+	r.Save()
+	if got := r.Status().Problem; got != "其他播放提示" {
+		t.Fatalf("save recovery cleared unrelated notice: %q", got)
 	}
 }

@@ -92,8 +92,9 @@ body:has(dialog[open]) .seek-preview{display:none}
 @keyframes roll{to{transform:rotate(360deg)}}
 
 #problem{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;line-height:1.6;border-radius:12px;padding:9px 12px;background:var(--peach);color:#a23928}
-#problem>span{overflow-wrap:anywhere}
-.issue-link{white-space:nowrap;font-size:13px;font-weight:600;gap:3px;min-height:32px}
+#problem>span{min-width:0;overflow-wrap:anywhere}
+.issue-link{display:inline-flex;align-items:center;flex-shrink:0;white-space:nowrap;font-size:13px;font-weight:600;gap:3px;min-height:32px}
+.issue-link svg{flex-shrink:0}
 .issue-link:hover:enabled{background:transparent;text-decoration:underline}
 
 

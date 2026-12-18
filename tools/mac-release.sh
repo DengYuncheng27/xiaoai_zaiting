@@ -304,6 +304,7 @@ case "$action" in
   fi
   unchanged
   docker tag "$built" "$candidate"
+  docker image prune -f >/dev/null 2>&1 || :
   echo "Ready $candidate. Home was not restarted."
   exit 0
   ;;

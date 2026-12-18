@@ -110,6 +110,7 @@ docker(){
     else echo 'MiPlay devices: 2'; fi;;
   'rm -f isolated') touch stopped;;
   'tag built zaiting:git-rev') touch staged;;
+  'image prune -f') touch pruned;;
   'compose -p zaiting -f compose.yaml up -d --no-build --pull never --no-deps app')
     cat tagged > current; cat current >> changes
     if [ "${fail:-}" = start ] && [ "$(cat current)" = new ]; then return 1; fi;;
@@ -149,7 +150,7 @@ fail=single
 stage rev
 unset fail
 stage rev
-[ -x ../miplay-staged/rev/zaiting-miplay ] && [ -f discovered ] && [ -f staged ] || exit 1
+[ -x ../miplay-staged/rev/zaiting-miplay ] && [ -f discovered ] && [ -f staged ] && [ -f pruned ] || exit 1
 [ ! -e ../miplay-staged/rev/probe.key ] && [ ! -f changes ] && [ ! -e ../.release-lock ] || exit 1
 unset with_sender
 stage rev
