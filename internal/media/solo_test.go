@@ -236,3 +236,76 @@ func TestSoloRouting(t *testing.T) {
 		})
 	}
 }
+
+func TestSoloReplaceSession(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		play, stop int
+		fallback   bool
+	}{
+		{"expired", 424, 404, true},
+		{"still paused", 424, 200, true},
+		{"stop unconfirmed", 424, 500, false},
+		{"group conflict", 409, 0, false},
+		{"lost reply", 500, 0, false},
+		{"healthy", 200, 0, false},
+		{"playing", 424, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const old = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			var stops atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/solo/play":
+					_, _ = io.Copy(io.Discard, r.Body)
+					w.WriteHeader(tc.play)
+				case "/v1/solo/stop":
+					if r.Header.Get("X-Stream") == old {
+						stops.Add(1)
+						if tc.stop == 0 {
+							t.Error("unexpected stop of paused session")
+							return
+						}
+						w.WriteHeader(tc.stop)
+					}
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+				_ = json.NewEncoder(w).Encode(castState{Frames: map[string]uint64{"one": 1}, Levels: map[string]int{"one": 20}})
+			}))
+			defer srv.Close()
+			b, err := NewMiPlay(srv.URL, strings.Repeat("t", 36))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := &Hub{}
+			mi := &cachedSpeaker{hub: h}
+			opened, resolved := 0, 0
+			resolve := func(context.Context, player.Item) (string, error) { resolved++; return "", nil }
+			speaker := New(mi, h, resolve, "one", "OH1P")
+			speaker.open = func(context.Context, string) (*Clip, error) { opened++; return clip(150), nil }
+			speaker.Binding = func(player.Item) int64 { return 42 }
+			s := b.Solo("one", resolve, speaker.Binding, speaker)
+			s.stream = old
+			if tc.name != "playing" {
+				s.SuspendAt(100)
+			}
+			_, err = s.Push(t.Context(), player.Item{Song: music.Song{ID: "new"}}, 0, false)
+			if (err == nil) != (tc.fallback || tc.play == 200) || s.usingNative != tc.fallback || (len(mi.streams) == 1) != tc.fallback || len(mi.streams) > 1 {
+				t.Fatal(err, s.usingNative, len(mi.streams))
+			}
+			if opened != 1 || resolved != 1 || stops.Load() > 1 || (stops.Load() == 1) != (tc.stop != 0) {
+				t.Fatal("unexpected fetch or stop count", opened, resolved, stops.Load())
+			}
+			if tc.fallback && (s.held || s.stream != "") {
+				t.Fatal("stale session retained")
+			}
+			if err != nil && (s.held != (tc.name != "playing") || s.stream != old) {
+				t.Fatal("lost original session")
+			}
+			if err == nil {
+				s.Release()
+			}
+		})
+	}
+}

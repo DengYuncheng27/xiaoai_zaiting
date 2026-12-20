@@ -199,7 +199,21 @@ func (s *Solo) Push(ctx context.Context, it player.Item, ms int64, replace bool)
 	d, err := s.send(ctx, clip, ms)
 	// Only an explicit rejection before takeover permits a second route.
 	// Never send a cloud command on a timeout or a group conflict.
-	if nativeSpeaker && s.stream == "" && errors.Is(err, errNoReceiver) && ctx.Err() == nil {
+	if nativeSpeaker && (s.stream == "" || s.held) && errors.Is(err, errNoReceiver) && ctx.Err() == nil {
+		if s.held {
+			// A rejected replacement may leave the paused cast alive. Group.Pause
+			// stops only its exact key and also accepts an already expired key.
+			diagnostic.Warn(ctx, "妙播未接收新歌，检查暂停的会话")
+			diagnostic.Start(ctx, "send", "结束旧的妙播会话", "确认暂停的连接已释放")
+			stopCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+			stopErr := s.Group.Pause(stopCtx)
+			cancel()
+			if stopErr != nil {
+				clip.Close()
+				return d, stopErr
+			}
+			s.Release()
+		}
 		s.retryAt = time.Now().Add(time.Minute)
 		diagnostic.Warn(ctx, "妙播未能建立连接，复用本次音频改用小米播放")
 		d, err = speaker.pushClip(ctx, it, ms, replace, clip, login, false, false)
