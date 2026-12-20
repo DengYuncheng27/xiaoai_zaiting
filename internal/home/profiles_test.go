@@ -109,14 +109,17 @@ func TestMusicProfiles(t *testing.T) {
 		case "/api/nuser/account/get":
 			fmt.Fprint(w, `{"profile":{"userId":123}}`)
 		case "/api/user/playlist":
-			fmt.Fprintf(w, `{"playlist":[{"id":123,"name":"playlist-%s","userId":123}]}`, label)
+			fmt.Fprintf(w, `{"code":200,"playlist":[{"id":123,"name":"playlist-%s","userId":123},{"id":124,"specialType":5,"userId":123}]}`, label)
 		case "/api/v3/discovery/recommend/songs":
 			fmt.Fprintf(w, `{"code":200,"data":{"dailySongs":[{"id":41,"name":"daily-%s","dt":240000},{"id":42,"name":"next-%s","dt":240000}]}}`, label, label)
 		case "/api/v3/song/detail":
 			fmt.Fprintf(w, `{"songs":[{"id":43,"name":"request-%s","dt":200000}]}`, label)
-		case "/api/radio/like":
+		case "/api/playlist/manipulate/tracks":
+			if r.FormValue("pid") != "124" {
+				t.Error("wrong heart playlist")
+			}
 			mu.Lock()
-			liked[label] = r.FormValue("like") == "true"
+			liked[label] = r.FormValue("op") == "add"
 			mu.Unlock()
 			fmt.Fprint(w, `{"code":200}`)
 		case "/api/song/like/check":

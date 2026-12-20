@@ -18,6 +18,11 @@ type collectionStep struct {
 
 func collectionServer(t *testing.T, steps ...collectionStep) *Netease {
 	t.Helper()
+	return collectionServerOps(t, nil, steps...)
+}
+
+func collectionServerOps(t *testing.T, ops []string, steps ...collectionStep) *Netease {
+	t.Helper()
 	var count atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		idx := int(count.Add(1)) - 1
@@ -31,20 +36,16 @@ func collectionServer(t *testing.T, steps ...collectionStep) *Netease {
 			t.Error("incorrect method, URL or account")
 		}
 		switch r.URL.Path {
-		case "/api/radio/like":
-			want := "true"
-			if idx > 1 {
-				want = "false"
-			}
-			if r.FormValue("trackId") != "42" || r.FormValue("like") != want || r.FormValue("csrf_token") != "testonly" {
-				t.Error("incorrect heart request")
-			}
 		case "/api/song/like/check":
 			if r.FormValue("trackIds") != "[42]" {
 				t.Error("expected one track ID")
 			}
 		case "/api/playlist/manipulate/tracks":
-			if r.FormValue("trackIds") != "[42]" || r.FormValue("pid") != "100" || r.FormValue("op") != "add" || r.FormValue("csrf_token") != "testonly" {
+			want := "add"
+			if len(ops) > 0 {
+				want, ops = ops[0], ops[1:]
+			}
+			if r.FormValue("trackIds") != "[42]" || r.FormValue("pid") != "100" || r.FormValue("op") != want || r.FormValue("csrf_token") != "testonly" {
 				t.Error("incorrect playlist request")
 			}
 		case "/api/v6/playlist/detail":
@@ -63,12 +64,29 @@ func collectionServer(t *testing.T, steps ...collectionStep) *Netease {
 	return &Netease{Base: server.URL, Client: server.Client(), ses: neteaseSession{Cookie: "MUSIC_U=test; __csrf=testonly"}}
 }
 
+var heartAccount = collectionStep{"/api/nuser/account/get", `{"code":200,"profile":{"userId":17}}`}
+var heartLists = collectionStep{"/api/user/playlist", `{"code":200,"playlist":[{"id":99,"specialType":0,"userId":17},{"id":100,"specialType":5,"userId":17}]}`}
+
+func TestHeartRequiresUniqueOwnedList(t *testing.T) {
+	for _, rows := range []string{
+		`{"id":100,"specialType":0,"userId":17}`,
+		`{"id":100,"specialType":5,"userId":18}`,
+		`{"id":100,"specialType":5,"userId":17,"subscribed":true}`,
+		`{"id":100,"specialType":5,"userId":17},{"id":101,"specialType":5,"userId":17}`,
+	} {
+		n := collectionServer(t, heartAccount, collectionStep{heartLists.path, `{"code":200,"playlist":[` + rows + `]}`})
+		if n.SetSongLiked(t.Context(), "42", false) == nil {
+			t.Error("accepted invalid heart playlist")
+		}
+	}
+}
+
 func TestCollectionSongLikeAndUnlike(t *testing.T) {
-	n := collectionServer(t,
+	n := collectionServerOps(t, []string{"add", "del"},
 		collectionStep{"/api/song/like/check", `{"code":200,"data":[]}`},
-		collectionStep{"/api/radio/like", `{"code":200}`},
+		heartAccount, heartLists, collectionStep{"/api/playlist/manipulate/tracks", `{"code":200}`},
 		collectionStep{"/api/song/like/check", `{"code":200,"data":[42]}`},
-		collectionStep{"/api/radio/like", `{"code":200}`},
+		heartAccount, heartLists, collectionStep{"/api/playlist/manipulate/tracks", `{"code":200}`},
 		collectionStep{"/api/song/like/check", `{"code":200,"ids":[]}`},
 	)
 	if liked, err := n.SongLiked(t.Context(), "42"); err != nil || liked {
@@ -87,7 +105,7 @@ func TestCollectionRejectsUnknownOrStaleHearts(t *testing.T) {
 		`{"code":200,"data":[null]}`, `{"code":200,"data":"private"}`,
 		`{"code":200,"data":[42],"ids":[]}`,
 	} {
-		n := collectionServer(t, collectionStep{"/api/radio/like", `{"code":200}`}, collectionStep{"/api/song/like/check", reply})
+		n := collectionServer(t, heartAccount, heartLists, collectionStep{"/api/playlist/manipulate/tracks", `{"code":200}`}, collectionStep{"/api/song/like/check", reply})
 		if err := n.SetSongLiked(t.Context(), "42", true); !errors.Is(err, errUnconfirmed) {
 			t.Errorf("unexpected result for %s: %v", reply, err)
 		}
@@ -99,7 +117,7 @@ func TestCollectionRejectsUnknownOrStaleHearts(t *testing.T) {
 		{`{"code":301}`, ErrNotSigned}, {`{"code":-460}`, ErrLimited}, {`{"code":460}`, ErrLimited},
 		{`{"message":"private"}`, errUnconfirmed}, {`invalid`, errUnconfirmed},
 	} {
-		n := collectionServer(t, collectionStep{"/api/radio/like", tc.reply})
+		n := collectionServer(t, heartAccount, heartLists, collectionStep{"/api/playlist/manipulate/tracks", tc.reply})
 		if err := n.SetSongLiked(t.Context(), "42", true); !errors.Is(err, tc.want) {
 			t.Errorf("unexpected result for %s: %v", tc.reply, err)
 		}
@@ -155,7 +173,15 @@ func TestCollectionCannotConfirmPlaylist(t *testing.T) {
 func TestCollectionDoesNotConfirmWithNewLogin(t *testing.T) {
 	n := &Netease{ses: neteaseSession{Cookie: "MUSIC_U=first"}}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/radio/like" {
+		switch r.URL.Path {
+		case heartAccount.path:
+			fmt.Fprint(w, heartAccount.body)
+			return
+		case heartLists.path:
+			fmt.Fprint(w, heartLists.body)
+			return
+		}
+		if r.URL.Path != "/api/playlist/manipulate/tracks" {
 			t.Error("retried or read another account")
 		}
 		n.mu.Lock()

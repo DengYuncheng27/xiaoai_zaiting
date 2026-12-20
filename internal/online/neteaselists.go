@@ -24,6 +24,8 @@ type NeteaseList struct {
 	Mine     bool    `json:"mine,omitempty"`     // made by the account, not followed by it
 	Editable bool    `json:"editable,omitempty"` // verified ordinary playlist of this account
 	Songs    []Saved `json:"-"`
+
+	verifiedHeart bool // owned special playlist, for heart edits only
 }
 
 // Errors for people.
@@ -236,9 +238,11 @@ func (n *Netease) songs(ctx context.Context, ids []int64) ([]Saved, error) {
 // MyPlaylists are the signed-in account's playlists, 我喜欢的音乐 first, then those it made, then
 // those it follows. Their songs are not read.
 func (n *Netease) MyPlaylists(ctx context.Context) ([]NeteaseList, error) {
-	account := n
-	cookie := account.cookie()
-	if cookie == "" {
+	return n.myPlaylists(ctx, n.cookie())
+}
+
+func (n *Netease) myPlaylists(ctx context.Context, cookie string) ([]NeteaseList, error) {
+	if cookie == "" || cookie != n.cookie() {
 		return nil, ErrNotSigned
 	}
 	var me struct {
@@ -254,12 +258,12 @@ func (n *Netease) MyPlaylists(ctx context.Context) ([]NeteaseList, error) {
 		return nil, httpError(me.Code)
 	}
 	if me.Profile == nil || me.Code == 301 || me.Code == 401 {
-		account.mu.Lock()
-		if account.ses.Cookie == cookie {
-			account.ses.Expired = true
-			_ = account.save()
+		n.mu.Lock()
+		if n.ses.Cookie == cookie {
+			n.ses.Expired = true
+			_ = n.save()
 		}
-		account.mu.Unlock()
+		n.mu.Unlock()
 		return nil, errors.New("网易云登录已过期，请为当前身份重新扫码")
 	}
 	return n.playlists(ctx, cookie, strconv.FormatInt(me.Profile.ID, 10))
@@ -304,8 +308,10 @@ func (n *Netease) playlists(ctx context.Context, cookie, uid string) ([]NeteaseL
 				owner = 0
 			}
 		}
-		l.Editable = r.Code == 200 && l.Mine && p.SpecialType != nil && *p.SpecialType == 0 &&
+		owned := r.Code == 200 && l.Mine &&
 			p.ID > 0 && owner > 0 && strconv.FormatInt(owner, 10) == uid
+		l.verifiedHeart = owned && l.Liked
+		l.Editable = owned && p.SpecialType != nil && *p.SpecialType == 0
 		if p.Cover != "" {
 			l.Cover = CoverID(https(p.Cover) + "?param=300y300")
 		}

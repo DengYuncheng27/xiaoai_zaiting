@@ -95,9 +95,29 @@ func (n *Netease) SetSongLiked(ctx context.Context, songID string, liked bool) e
 		return ErrEmpty
 	}
 	cookie := n.cookie()
-	form := url.Values{"trackId": {songID}, "like": {strconv.FormatBool(liked)}, "alg": {"itembased"}, "time": {"3"}}
-	var r struct{ Code int }
-	if err := n.collectionPost(ctx, cookie, "/api/radio/like", form, &r, &r.Code); err != nil {
+	// Resolve the special playlist server-side. Never accept a client-supplied
+	// playlist for removals or replay a rejected radio like.
+	lists, err := n.myPlaylists(ctx, cookie)
+	if err != nil {
+		return err
+	}
+	var id string
+	for _, l := range lists {
+		if l.verifiedHeart {
+			if id != "" {
+				return errUnconfirmed
+			}
+			id = l.ID
+		}
+	}
+	if id == "" {
+		return ErrNoPlaylist
+	}
+	op := "add"
+	if !liked {
+		op = "del"
+	}
+	if err := n.editTrack(ctx, cookie, songID, id, op); err != nil {
 		return err
 	}
 	got, err := n.songLiked(ctx, cookie, songID)
@@ -160,11 +180,7 @@ func (n *Netease) AddToPlaylist(ctx context.Context, songID, listID string) erro
 		return ErrNoPlaylist
 	}
 	cookie := n.cookie()
-	form := url.Values{"op": {"add"}, "pid": {listID}, "trackIds": {"[" + songID + "]"}, "imme": {"true"}}
-	var r struct{ Code int }
-	err := n.collectionPost(ctx, cookie, "/api/playlist/manipulate/tracks", form, &r, &r.Code)
-	// A duplicate or ambiguous response alone is not proof of membership.
-	if err != nil && r.Code != 502 && r.Code != 512 {
+	if err := n.editTrack(ctx, cookie, songID, listID, "add"); err != nil {
 		return err
 	}
 	present, err := n.songInPlaylist(ctx, cookie, songID, listID)
@@ -175,4 +191,15 @@ func (n *Netease) AddToPlaylist(ctx context.Context, songID, listID string) erro
 		return errUnconfirmed
 	}
 	return nil
+}
+
+// Callers must verify membership after any ambiguous or successful response.
+func (n *Netease) editTrack(ctx context.Context, cookie, songID, listID, op string) error {
+	form := url.Values{"op": {op}, "pid": {listID}, "trackIds": {"[" + songID + "]"}, "imme": {"true"}}
+	var r struct{ Code int }
+	err := n.collectionPost(ctx, cookie, "/api/playlist/manipulate/tracks", form, &r, &r.Code)
+	if r.Code == 502 || r.Code == 512 {
+		return nil
+	}
+	return err
 }
