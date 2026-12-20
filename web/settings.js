@@ -74,7 +74,7 @@ function voicePicker(s){
   '</select><small>用这个身份点歌和读歌单，网页切换身份不影响小爱。</small></label>'
 }
 export function settings(s,refresh,diagnose,manageOutputs,pick){
- const devices=manageOutputs?'<button class="setting-row" data-manage>'+icon('devices')+'设备管理<small>'+(s.outputManagement?'常用、添加与校准':'设置常用设备')+'</small>'+icon('right',16)+'</button>':''
+ const devices=manageOutputs?'<button class="setting-row" data-manage>'+icon('devices')+'设备管理<small>'+(s.outputManagement?'默认设备、添加与校准':'默认设备与列表')+'</small>'+icon('right',16)+'</button>':''
  const tools=devices+'<button class="setting-row" data-do="diagnostics">'+icon('pulse')+'播放诊断'+icon('right',16)+'</button>'
  const wire=()=>{
   $('[data-do=diagnostics]',sheet).onclick=diagnose

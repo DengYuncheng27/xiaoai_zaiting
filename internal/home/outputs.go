@@ -30,7 +30,10 @@ func (a *App) outputAPI(w http.ResponseWriter, r *http.Request, u profile) (any,
 	ctx := r.Context()
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/outputs":
-		res := object{"devices": a.outputs.Inventory()}
+		a.mu.RLock()
+		devices := slices.DeleteFunc(a.outputs.Inventory(), func(d output.Info) bool { return a.removed(d.ID) || d.Hidden && !u.Admin })
+		a.mu.RUnlock()
+		res := object{"devices": devices}
 		if u.Admin {
 			res["packages"] = a.receiverPackages()
 		}
@@ -40,7 +43,10 @@ func (a *App) outputAPI(w http.ResponseWriter, r *http.Request, u profile) (any,
 		if decode(r, &edit) != nil || edit.ID == "" || (!edit.Add && edit.Alias == nil && edit.Hidden == nil && edit.Offset == nil) {
 			return nil, 400, player.ErrInvalid
 		}
-		if err := a.changeOutput(ctx, edit); err != nil {
+		if !u.Admin && edit.Hidden != nil {
+			return nil, 403, errors.New("请登录家庭管理员账号移除设备")
+		}
+		if err := a.changeOutput(ctx, edit, u.Admin); err != nil {
 			return nil, 409, err
 		}
 		return a.state(u), 200, nil
@@ -86,13 +92,17 @@ func (a *App) outputAPI(w http.ResponseWriter, r *http.Request, u profile) (any,
 	return nil, 404, player.ErrInvalid
 }
 
-func (a *App) changeOutput(ctx context.Context, e output.Edit) error {
+func (a *App) changeOutput(ctx context.Context, e output.Edit, admin bool) error {
 	a.routing.Lock()
 	defer a.routing.Unlock()
 	if !a.outputs.Has(e.ID) {
 		return output.ErrNotFound
 	}
 	a.mu.RLock()
+	if a.removed(e.ID) || !admin && slices.ContainsFunc(a.outputs.Inventory(), func(d output.Info) bool { return d.ID == e.ID && d.Hidden }) {
+		a.mu.RUnlock()
+		return output.ErrNotFound
+	}
 	p, g := a.players[e.ID], a.group
 	a.mu.RUnlock()
 	if e.Hidden != nil && *e.Hidden && (g != nil && slices.Contains(g.members, e.ID) || p != nil && p.Status().Playing || a.testing(e.ID)) {

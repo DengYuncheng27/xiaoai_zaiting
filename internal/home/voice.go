@@ -260,6 +260,7 @@ func (a *App) Run(ctx context.Context) {
 	for {
 		a.mu.RLock()
 		rooms := slices.Concat(a.speakers, a.desktops)
+		rooms = slices.DeleteFunc(rooms, func(d speaker) bool { return a.removed(d.ID) })
 		a.mu.RUnlock()
 		for id, w := range workers {
 			if !slices.Contains(rooms, w.d) {

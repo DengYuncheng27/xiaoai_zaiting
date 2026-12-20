@@ -72,3 +72,20 @@
  .sync-note{gap:7px;padding:10px}
  .delay-card{padding-inline:13px}
 }
+
+.managed-device .device-more{display:grid;place-items:center;width:42px;min-height:44px;flex:none;color:var(--muted)}
+.device-options .device-caption{font-weight:650;margin:4px 0 14px}
+.device-options small{display:block;margin:0 0 10px 31px}
+.device-options [data-device-action=remove]{margin-top:8px;border-top:1px solid var(--line);border-radius:0;color:#b23626}
+#confirm-removal{display:grid;gap:18px;overflow-wrap:anywhere;line-height:1.65}
+#confirm-removal bdi{font-weight:650}
+#confirm-removal .remove-devices,#batch-devices .remove-devices{background:#b23626}
+#batch-devices input{width:19px;height:19px;accent-color:var(--accent);flex:none}
+#batch-devices label{cursor:pointer}
+#batch-devices .remove-devices{position:sticky;bottom:0}
+[data-restore] .pin{margin-left:auto}
+@media(max-width:420px){
+ .managed-device{gap:0}
+ .managed-device .output-row{gap:7px;padding-inline:1px}
+ .managed-device .output-copy>span{flex-wrap:wrap;gap:3px 5px}
+}

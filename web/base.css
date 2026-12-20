@@ -123,3 +123,5 @@ body:has(#hero:not([hidden]))>#toast{bottom:clamp(146px,22dvh,230px)}
  body:has(#hero:not([hidden]))>#toast{bottom:calc(184px + env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,dialog::backdrop{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+#toast button{pointer-events:auto;color:#ffbd9e;font-weight:600;margin:-9px -8px -9px 8px;padding:10px}

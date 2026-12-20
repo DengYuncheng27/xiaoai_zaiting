@@ -160,6 +160,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 	ok := object{"ok": true}
 	params := r.URL.Query()
 	switch route {
+	case "POST /api/devices":
+		return a.deviceAPI(r, u)
 	case "POST /api/profiles", "POST /api/profile", "POST /api/voice-profile":
 		return a.editProfile(r, u)
 	case "GET /api/group":
@@ -365,7 +367,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, ip string) (any, int, 
 		defer a.mu.Unlock()
 		ds := append([]speaker(nil), a.speakers...)
 		for i, d := range ds {
-			if v.ID == d.ID {
+			if v.ID == d.ID && !a.removed(d.ID) {
 				ds[i].Voice = *v.Voice
 				return ok, 0, a.writeSpeakers(ds)
 			}

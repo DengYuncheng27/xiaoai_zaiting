@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -57,6 +58,7 @@ type App struct {
 	services    *music.Services
 	mi          *xiaomi.Manager
 	mu          sync.RWMutex
+	devices     deviceSettings
 	speakers    []speaker
 	desktops    []speaker
 	outputs     *output.Hub
@@ -85,6 +87,9 @@ func New(c Config) (*App, error) {
 		}
 	}
 	if err := a.members.open(c.Dir, c.Demo); err != nil {
+		return nil, err
+	}
+	if err := a.loadDevices(); err != nil {
 		return nil, err
 	}
 	if c.Demo {
@@ -260,6 +265,9 @@ func (a *App) room(id string) *player.Room {
 	if a.group != nil && a.group.id == id {
 		return a.group.room
 	}
+	if a.removed(id) {
+		return nil
+	}
 	if a.outputs.Visible(id) {
 		return a.players[id]
 	}
@@ -333,9 +341,16 @@ func (a *App) state(u profile) object {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	res["deviceChoice"] = a.devices.Choices[u.deviceKey()]
+	if u.Admin {
+		res["removedDevices"] = maps.Clone(a.devices.Removed)
+	}
 	out := []view{}
 	for _, d := range a.speakers {
-		v := view{ID: d.ID, Name: d.Name, Hardware: d.Hardware, Voice: d.Voice}
+		if a.removed(d.ID) {
+			continue
+		}
+		v := view{ID: d.ID, Name: a.speakerName(d), Hardware: d.Hardware, Voice: d.Voice}
 		if d.Voice {
 			v.Listening = a.voice[d.ID]
 		}
@@ -354,13 +369,16 @@ func (a *App) state(u profile) object {
 		res["outputManagement"] = true
 		n := 0
 		for _, d := range a.outputs.Inventory() {
-			if !d.Added {
+			if !d.Added && !a.removed(d.ID) {
 				n++
 			}
 		}
 		res["discovered"] = n
 	}
 	for _, d := range a.outputs.List() {
+		if a.removed(d.ID) {
+			continue
+		}
 		v := view{ID: d.ID, Name: d.Name, Hardware: desktop(d).Hardware, Output: d.Kind, Offline: !d.Online,
 			Bus: d.Bus, Mirror: d.Mirror, Offset: d.Offset, Computer: d.Computer, FixedVolume: d.FixedVolume}
 		if !d.Standalone() {

@@ -2,14 +2,14 @@ import {primary,canLink} from './platforms.js'
 import {scrubber} from './seek.js'
 import {closeChoices} from './choices.js'
 import {deviceMenu,syncDeviceMenu} from './device-menu.js'
-import {connectionHelp,deviceFavorites} from './devices.js'
+import {connectionHelp,deviceFavorites,initialDevice,browserOnly,guestChoice,editGuest} from './devices.js'
 import {cycleMode,pickMode,setMode} from './modes.js'
 import {api,$,app,esc,sheet,dismiss,toast,rememberProfile,selectedProfile} from './ui.js'
 import {profilePicker,profileMusic} from './profiles.js'
 import {login,pairing} from './account.js'
 import {shell,render,move} from './remote.js'
 import {clock,canSkip} from './format.js'
-import {outputPanel,calibrate,syncOutputPanel} from './outputs.js'
+import {outputPanel,deviceOptions,calibrate,syncOutputPanel} from './outputs.js'
 import {createLibrary} from './browse.js'
 import {mobilePlayer} from './mobile.js'
 import {queue,syncQueue} from './library.js'
@@ -23,10 +23,20 @@ import {diagnostics} from './diagnostics.js'
 import {groupPanel,groupVolume,syncGroupVolume} from './group.js'
 
 let local,favorites
-const outputs=()=>state.group?[state.group,...state.rooms.filter(d=>!state.group.members.includes(d.id)),local]:[...state.rooms,local]
+function outputs(){
+ const {group,rooms,deviceChoice}=state
+ const visible=rooms.filter(d=>!group?.members.includes(d.id)&&!deviceChoice.hidden?.includes(d.id))
+ return group?[group,...visible,local]:[...visible,local]
+}
 let state,room,selected='',waiting='',connected=true,stamp=0,flight=0
 let scrubbing,library,volume,panel
-const key=()=> 'zaiting:room:'+state.user.id
+const key=()=> 'zaiting:room:'+state.user.id+(state.profile&&state.profile.id!=='home'?':'+state.profile.id:'')
+function lastDevice(){
+ try{return sessionStorage.getItem(key())||localStorage.getItem(key())}catch{}
+}
+function rememberDevice(){
+ try{sessionStorage.setItem(key(),selected);localStorage.setItem(key(),selected)}catch{}
+}
 function accept(next){
  if(!next.user || next.pairOnly||next.user.id!==state.user.id){local.dispose();location.reload();return}
  if(next.profile&&next.profile.id!==selectedProfile())return
@@ -34,12 +44,14 @@ function accept(next){
  if(!stamp||next!==state)stamp=performance.now()
  if(!next.group&&state.group?.origin&&selected===state.group.id){
   selected=state.group.origin
-  try{sessionStorage.setItem(key(),selected)}catch{}
+  rememberDevice()
  }
+ if(next.profile?.id!==state.profile?.id)selected=''
  state=next
+ state.deviceChoice=browserOnly(state)?guestChoice():state.deviceChoice||{}
  const last=room?.id
  const targets=outputs()
- room=targets.find(d=>d.id===selected)||targets[0]
+ room=targets.find(d=>d.id===selected)||initialDevice(targets,state.deviceChoice.default,lastDevice())
  selected=room?.id||''
  if(last&&last!==selected&&!$('form[data-login]',sheet))dismiss()
  connected=true
@@ -152,6 +164,16 @@ const outputActions={
  selected:()=>selected,
  connected:()=>connected,
  favorites:()=>favorites,
+ async devices(action,ids,name){
+  if(browserOnly(state)){
+   editGuest(action,ids[0])
+   accept(state)
+   return
+  }
+  const next=await api('devices',{action,ids,name})
+  flight++
+  accept(next)
+ },
  async edit(body){
   const next=await api('outputs',body)
   flight++
@@ -162,15 +184,16 @@ const outputActions={
 const manageOutputs=()=>outputPanel(outputActions)
 const openSettings=()=>settings(state,refresh,()=>handle('diagnostics'),manageOutputs,openProfiles)
 function devices(button){
- deviceMenu(button,()=>({rooms:outputs(),state,selected,connected,favorites}),id=>{
+ deviceMenu(button,()=>({rooms:outputs(),state,selected,connected,favorites}),(id,more)=>{
   if(waiting){toast('请等当前操作完成');return}
   if(id==='group'){groupPanel(state,room,changeGroup,outputActions.calibrate);return}
   if(id==='outputs'){manageOutputs();return}
   const next=outputs().find(d=>d.id===id)
   if(!next){toast('设备列表已变化，请重新选择');return}
+  if(more){deviceOptions(outputActions,next);return}
   if(next.offline){toast(connectionHelp(next));return}
   selected=id
-  try{sessionStorage.setItem(key(),selected)}catch{}
+  rememberDevice()
   if(!room.local&&selected==='local')toast('音乐会在此浏览器播放')
   accept(state);refresh()
  })
@@ -181,7 +204,7 @@ async function changeGroup(edit){
  try{
   const next=await api('group',edit)
   selected=next.group?.id||state.group?.origin||''
-  try{sessionStorage.setItem(key(),selected)}catch{}
+  rememberDevice()
   dismiss();accept(next)
   const only=next.group?.members.length===1&&next.rooms.find(d=>d.id===next.group.members[0])
   toast(only?'全屋播放 · '+only.name:next.group?'全屋播放 · '+next.group.members.length+' 台音箱':'已结束全屋播放')
@@ -268,7 +291,6 @@ async function init(){
  favorites=deviceFavorites(state.user.id)
  if(state.profile)rememberProfile(state.profile.id)
  local=new LocalPlayer(state,paint)
- try{selected=sessionStorage.getItem(key())||localStorage.getItem(key())||''}catch{}
  window.addEventListener('zaiting:logout',()=>local.dispose())
  shell()
  panel=new SongPanel(send)

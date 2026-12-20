@@ -9,7 +9,11 @@ const beta='<em class="beta">Beta</em>'
 const item='<button type="button" tabindex="-1" role="menuitem" '
 
 function menuHTML({rooms,selected,state,connected},favorites,expanded){
+ const preferred=state.deviceChoice.default
  const groups=deviceSections(rooms,selected,favorites,connected)
+ // Keep the default in sight even during a temporary switch.
+ const pinned=groups.other.find(d=>d.id===preferred)
+ if(pinned)groups.other=groups.other.filter(d=>d!==pinned)
  const row=d=>{
   const current=d.id===selected
   const status=deviceState(d,connected)
@@ -20,12 +24,14 @@ function menuHTML({rooms,selected,state,connected},favorites,expanded){
   const glyph=status==='playing'?'equalizer':status==='buffering'?'clock':outputIcon(d)
   const owner=status==='playing'?playingOwner(d,state):null
   const compact=!current&&(status==='idle'||status==='unknown')
-  return '<button type="button" tabindex="-1" role="menuitemradio" aria-checked="'+current+'" data-choice="'+esc(d.id)+
+  const more=d.members?'':item+'class="device-more" data-more="'+esc(d.id)+'" aria-label="'+esc(d.name)+' · 更多操作" aria-haspopup="dialog">'+icon('more')+'</button>'
+  const badge=d.id===preferred?'<em class="default-badge">默认</em>':''
+  return '<div class="device-line-item"><button type="button" tabindex="-1" role="menuitemradio" aria-checked="'+current+'" data-choice="'+esc(d.id)+
    '" class="device-row'+(compact?' compact':'')+'" data-status="'+status+'" title="'+esc(d.name+' · '+detail+(owner?' · '+owner.name+'点播':''))+'"'+(offline?' aria-disabled="true"':'')+'>'+
-   icon(glyph,21)+'<span class="choice-word"><b><bdi>'+esc(d.name)+'</bdi>'+requester(owner)+(d.members||standalone(d)?beta:'')+'</b>'+
+   icon(glyph,21)+'<span class="choice-word"><b><bdi>'+esc(d.name)+'</bdi>'+badge+requester(owner)+(d.members||standalone(d)?beta:'')+'</b>'+
    '<small class="one-line">'+esc(hint)+'</small></span>'+
-   (current?'<span class="device-current">当前控制'+icon('check',16)+'</span>':'')+
-   (offline?'<small class="device-help">'+esc(connectionHelp(d))+'</small>':'')+'</button>'
+   (current?'<span class="device-current"><span>当前控制</span>'+icon('check',16)+'</span>':'')+
+   (offline?'<small class="device-help">'+esc(connectionHelp(d))+'</small>':'')+'</button>'+more+'</div>'
  }
  const fold=(key,title,glyph,rows)=>{
   if(!rows.length)return ''
@@ -39,7 +45,7 @@ function menuHTML({rooms,selected,state,connected},favorites,expanded){
  const groupHint=state.group?'已加入 '+state.group.members.length+' 台':'跨设备播放可能有延迟'
  return '<div class="device-heading"><b>播放设备</b>'+item+'data-choice="outputs" aria-haspopup="dialog">'+
   (found?'<small>'+esc(found)+'</small>':'')+'设备管理'+icon('right',15)+'</button></div>'+
-  '<div class="device-scroll">'+groups.current.map(row).join('')+groups.active.map(row).join('')+
+  '<div class="device-scroll">'+groups.current.map(row).join('')+groups.active.map(row).join('')+(pinned?row(pinned):'')+
   (groups.favorites.length?'<div role="group" aria-label="常用" class="device-favorites"><div class="device-caption-small">'+icon('favorite',14)+'常用</div>'+groups.favorites.map(row).join('')+'</div>':'')+
   (groups.other.length||groups.offline.length?'<div class="device-line"></div>':'')+
   fold('other','其他设备','devices',groups.other)+fold('offline','已离线','offline',groups.offline)+'</div>'+
@@ -70,7 +76,7 @@ export function deviceMenu(trigger,get,onPick){
   list.innerHTML=html
   position()
   const buttons=[...list.querySelectorAll('button')].filter(b=>b.getClientRects().length)
-  const match=buttons.find(b=>active.dataset.fold?b.dataset.fold===active.dataset.fold:active.dataset.choice&&b.dataset.choice===active.dataset.choice)
+  const match=buttons.find(b=>active.dataset.more?b.dataset.more===active.dataset.more:active.dataset.fold?b.dataset.fold===active.dataset.fold:active.dataset.choice&&b.dataset.choice===active.dataset.choice)
   const focus=match||list.querySelector('[aria-checked=true]')
   const area=list.querySelector('.device-scroll')
   area.scrollTop=top
@@ -81,7 +87,7 @@ export function deviceMenu(trigger,get,onPick){
  list.onclick=e=>{
   const b=e.target.closest('button')
   if(!b||b.getAttribute('aria-disabled')==='true')return
-  const {fold,choice}=b.dataset
+  const {fold,choice,more}=b.dataset
   if(fold){
    if(expanded.has(fold))expanded.delete(fold)
    else expanded.add(fold)
@@ -91,7 +97,8 @@ export function deviceMenu(trigger,get,onPick){
    return
   }
   closeChoices(true)
-  if(choice!==get().selected)onPick(choice)
+  if(more)onPick(more,true)
+  else if(choice!==get().selected)onPick(choice)
  }
  window.addEventListener('storage',e=>{
   if(!e.key||e.key===favorites.key){ids=favorites.read();update()}

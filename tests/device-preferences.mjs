@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict'
+import {pickDevice} from './device-picker.mjs'
+
+// Dedicated silent demo. The second browser has no shared web storage.
+export async function checkDevicePreferences(browser,url,root){
+ const a=await browser.newPage({viewport:{width:360,height:740},reducedMotion:'reduce'})
+ const b=await browser.newPage()
+ const errors=[],commands=[]
+ for(const p of [a,b]){
+  p.setDefaultTimeout(6500)
+  p.on('pageerror',err=>errors.push(err.message))
+  await p.route('**/*',r=>{
+   const u=new URL(r.request().url())
+   if(u.pathname==='/api/action')commands.push(u.pathname)
+   return u.origin===url?r.continue():r.abort()
+  })
+ }
+ const menu=()=>a.locator('[data-do=devices]:visible').first().click()
+ const manage=async()=>{await menu();await pickDevice(a,'outputs')}
+ const target=(p,id)=>p.locator('.room[data-output="'+id+'"]').waitFor()
+ const more=async id=>{
+  await menu()
+  const el=a.locator('#choice-popup [data-more="'+id+'"]')
+  if(!await el.isVisible())await a.locator('[data-fold=other]').click()
+  await el.click()
+ }
+ const action=kind=>a.locator('[data-device-action="'+kind+'"]').click()
+ const close=()=>a.locator('#sheet .close').click()
+ try{
+  await a.goto(url)
+  await more('study')
+  await a.locator('#sheet').screenshot({path:root+'/device-options.png'})
+  await action('default')
+  await a.locator('#toast').filter({hasText:'优先控制'}).waitFor()
+  await target(a,'living')
+  await b.goto(url)
+  await target(b,'study')
+  await a.reload()
+  await target(a,'study')
+  await menu()
+  await a.locator('[data-choice=study] .default-badge').waitFor()
+  await a.locator('#choice-popup').screenshot({path:root+'/device-default.png'})
+  await pickDevice(a,'living')
+  await target(a,'living')
+  await a.reload()
+  await target(a,'study')
+  await more('study')
+  await action('hide')
+  await target(a,'living')
+  await a.locator('#toast button').click()
+  await a.locator('#toast').waitFor({state:'hidden'})
+  await a.reload()
+  await target(a,'study')
+  await more('living')
+  await action('rename')
+  await a.locator('#rename-device input').fill('试听室')
+  await a.locator('#rename-device .primary').click()
+  await a.locator('#sheet').waitFor({state:'hidden'})
+  await more('living')
+  await action('hide')
+  await a.locator('#toast').filter({hasText:'已隐藏「试听室」'}).waitFor()
+  await manage()
+  await a.locator('[data-show=living]').click()
+  await a.locator('[data-more=living]').click()
+  await action('remove')
+  await a.locator('#confirm-removal .soft').click()
+  await close()
+  await manage()
+  await a.locator('[data-batch]').click()
+  for(const id of ['living','study'])await a.locator('#batch-devices input[value='+id+']').check()
+  await a.locator('#batch-devices .primary').click()
+  await a.locator('#confirm-removal .primary').click()
+  await target(a,'local')
+  await manage()
+  for(const id of ['living','study'])await a.locator('[data-restore='+id+']').click()
+  await a.locator('[data-more=study]').waitFor()
+  await close()
+  await b.reload()
+  await target(b,'living')
+  assert.deepEqual(errors,[])
+  assert.deepEqual(commands,[])
+ }finally{await a.close();await b.close()}
+}

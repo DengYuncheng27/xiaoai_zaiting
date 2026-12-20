@@ -61,12 +61,12 @@ func (a *App) available(ctx context.Context) ([]string, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	for _, d := range a.speakers {
-		if a.players[d.ID] != nil && (a.cfg.Demo || slices.Contains(ready, d.ID)) {
+		if !a.removed(d.ID) && a.players[d.ID] != nil && (a.cfg.Demo || slices.Contains(ready, d.ID)) {
 			ids = append(ids, d.ID)
 		}
 	}
 	for _, d := range a.outputs.List() {
-		if d.Online && !d.Standalone() && a.players[d.ID] != nil {
+		if !a.removed(d.ID) && d.Online && !d.Standalone() && a.players[d.ID] != nil {
 			ids = append(ids, d.ID)
 		}
 	}
@@ -310,6 +310,9 @@ func (a *App) finishGroup(ctx context.Context, user string, g *playGroup) error 
 // Caller holds mu.
 func (a *App) hasMembers(g *playGroup) bool {
 	for _, id := range g.members {
+		if a.removed(id) {
+			return false
+		}
 		if a.outputs.Visible(id) && a.players[id] != nil {
 			continue
 		}
@@ -380,7 +383,7 @@ func (a *App) voiceAction(ctx context.Context, d speaker, p *player.Room, user s
 	a.routing.RLock()
 	defer a.routing.RUnlock()
 	a.mu.RLock()
-	if !slices.Contains(a.speakers, d) {
+	if a.removed(d.ID) || !slices.Contains(a.speakers, d) {
 		a.mu.RUnlock()
 		return nil
 	}

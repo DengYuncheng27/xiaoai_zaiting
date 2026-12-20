@@ -89,10 +89,16 @@ export function openMenu(trigger,html,{title='',wide=false,devices=false}={}){
  document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeChoices(true);return}
   if(e.key==='Tab'){closeChoices(true);return}
+  if(devices&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){
+   const row=document.activeElement.closest('.device-line-item')
+   const target=row?.querySelector(e.key==='ArrowRight'?'[data-more]':'[data-choice]')
+   if(target){e.preventDefault();e.stopPropagation();focus(target)}
+   return
+  }
   if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return
-  const buttons=[...list.querySelectorAll('button')].filter(b=>!b.disabled&&b.getClientRects().length)
+  const buttons=[...list.querySelectorAll('button:not([data-more])')].filter(b=>!b.disabled&&b.getClientRects().length)
   if(!buttons.length)return
-  const i=buttons.indexOf(document.activeElement)
+  const i=buttons.indexOf(document.activeElement.closest('.device-line-item')?.querySelector('[data-choice]')||document.activeElement)
   const targets={ArrowUp:i-1,ArrowDown:i+1,Home:0,End:buttons.length-1}
   e.preventDefault();e.stopPropagation()
   focus(buttons[(targets[e.key]+buttons.length)%buttons.length])

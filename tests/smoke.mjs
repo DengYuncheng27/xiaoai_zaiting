@@ -9,6 +9,7 @@ import {checkSaves} from './saves.mjs'
 import {checkTouch} from './touch.mjs'
 import {checkGroup} from './group.mjs'
 import {checkOutputs} from './outputs.mjs'
+import {checkDevicePreferences} from './device-preferences.mjs'
 import {checkDevicePicker,pickDevice} from './device-picker.mjs'
 import {checkRadio} from './radio.mjs'
 import {checkMobileLyrics} from './mobile-lyrics.mjs'
@@ -54,6 +55,7 @@ try{
   const u=new URL(route.request().url())
   return [demo,local,groupDemo].includes(u.origin)?route.continue():route.abort()
  })
+ await checkDevicePreferences(browser,await serve(),root)
  await checkVoiceTrace(ctx,demo,root)
  await checkGroup(ctx,groupDemo,root)
  await checkOutputs(ctx,demo,root)
@@ -437,6 +439,11 @@ try{
  }
  p.on('request',trackRequest)
  await chooseOutput('local')
+ // The study is still playing. Pin this browser for the local queue reload checks.
+ await b('devices').click()
+ await p.locator('[data-more=local]').click()
+ await p.locator('[data-device-action=default]').click()
+ await p.locator('#sheet').waitFor({state:'hidden'})
  await p.locator('#empty-hint').filter({hasText:'这台设备'}).waitFor()
  await startFrom('liked')
  const playing=()=>p.locator('[data-do=toggle][aria-label=暂停]:visible:enabled').first().waitFor()

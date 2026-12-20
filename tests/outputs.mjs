@@ -118,7 +118,10 @@ export async function checkOutputs(ctx,url,root){
   assert.equal(await p.locator('input[name=alias]').inputValue(),'阳台')
   await p.locator('#edit-output .primary').click()
   await row('out-bt').filter({hasText:'阳台'}).click()
-  await p.locator('#edit-output [data-hide]').click()
+  await p.locator('#back').click()
+  // A legacy household-hidden receiver can still be restored by the admin.
+  bt.hidden=true
+  state.rooms=state.rooms.filter(d=>d.id!==bt.id)
   await row('out-bt').filter({hasText:'恢复'}).waitFor()
   await p.locator('#outputs [data-filter=all]').click()
   await p.locator('[data-discover][aria-expanded=false]').click()
@@ -200,11 +203,13 @@ export async function checkOutputs(ctx,url,root){
   selected.offline=true
   selected.player.current.song={}
   selected.player.playing=false
-  await p.reload()
-  await p.locator('.room[data-output="out-bt"]').waitFor()
+  await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  await p.locator('.room[data-output="out-bt"][data-status=offline]').waitFor()
   assert.match(await p.locator('#empty-hint').textContent(),/电脑 <书房>/)
   assert.equal(await p.locator('#status').textContent(),'蓝牙已离线')
   assert.ok(await p.locator('#hero [data-do=toggle]').isDisabled())
+  await p.reload()
+  await p.locator('.room[data-output=living]').waitFor()
   // A new Xiaoai is a room, independent of the receiver discovery list.
   let syncs=0,finish
   const pending=new Promise(resolve=>{finish=resolve})

@@ -9,6 +9,35 @@ export function deviceState(d,connected=true){
  return d.player?.playing?'playing':'idle'
 }
 
+// Only choose automatically on entry, identity changes or loss of a room.
+// A late reconnect or another speaker starting must not retarget controls.
+export function initialDevice(rooms,preferred,last){
+ const online=rooms.filter(d=>deviceState(d)!=='offline')
+ const matches=id=>d=>d.id===id||d.members?.includes(id)
+ const playing=online.filter(d=>deviceState(d)==='playing')
+ return online.find(matches(preferred))||playing.find(matches(last))||playing[0]||
+  online.find(matches(last))||online[0]
+}
+
+const guestKey='zaiting:guest-devices'
+export const browserOnly=s=>s.guest&&(!s.profile||s.profile.id==='home')
+export function guestChoice(){
+ try{
+  const {hidden,default:id}=JSON.parse(localStorage.getItem(guestKey))
+  return {hidden:Array.isArray(hidden)?hidden:[],default:id}
+ }catch{return {}}
+}
+export function editGuest(action,id){
+ const pref=guestChoice()
+ if(action==='default'||action==='clear')pref.default=action==='default'?id:''
+ else{
+  pref.hidden=(pref.hidden||[]).filter(v=>v!==id)
+  if(action==='hide')pref.hidden.push(id)
+ }
+ try{localStorage.setItem(guestKey,JSON.stringify(pref))}
+ catch{throw new Error('偏好未保存，请允许浏览器使用本地存储')}
+}
+
 export function deviceHint(d,demo,connected=true){
  const state=deviceState(d,connected)
  if(state==='unknown')return '连接中断，正在重试'

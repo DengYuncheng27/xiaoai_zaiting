@@ -29,6 +29,7 @@ export async function checkDevicePicker(ctx,url,root){
   playing.player.current.song.title='晚风'
   Object.assign(state,{demo:false,outputManagement:true,multiroom:true,discovered:1,rooms:[selected,saved,usb,mac,air,bt,playing]})
   state.user.id='device-test'
+  state.deviceChoice={default:'a'}
   const inventory=()=>state.rooms.filter(d=>d.output).map(d=>({id:d.id,name:d.name,bus:d.bus,kind:d.output,
     computer:d.computer,online:!d.offline,added:true})).concat({id:'tv',name:'电视',kind:'dlna',bus:'dlna',online:true,added:false})
   const respond=route=>{
@@ -134,7 +135,7 @@ export async function checkDevicePicker(ctx,url,root){
   assert.match(await output('usb').innerText(),/USB/)
   await output('b').click()
   await button.click()
-  assert.deepEqual(await visible(),['b','c','mini'])
+  assert.deepEqual(await visible(),['b','a','c','mini'])
   assert.match(await output('b').innerText(),/正在播放/)
   assert.equal(await output('b').getAttribute('aria-checked'),'true')
   await p.setViewportSize({width:360,height:720})

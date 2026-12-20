@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {connectionHelp,deviceFavorites,deviceHint,deviceSections,deviceState} from '../web/devices.js'
+import {initialDevice,connectionHelp,deviceFavorites,deviceHint,deviceSections,deviceState} from '../web/devices.js'
 
 const current={id:'selected',voice:true,listening:'ready'}
 const player={playing:true,current:{song:{title:'晚风'}}}
@@ -72,4 +72,16 @@ test('stars only persist stable IDs per member and tolerate bad preferences',()=
   if(original)Object.defineProperty(globalThis,'localStorage',original)
   else delete globalThis.localStorage
  }
+})
+
+test('opening prefers available default, playing, last, then first available',()=>{
+ assert.equal(initialDevice(rooms,'saved','selected'),saved)
+ assert.equal(initialDevice(rooms,'lost','selected'),active)
+ assert.equal(initialDevice(rooms,'missing','selected'),active)
+ assert.equal(initialDevice([lost,saved,current,other],'','selected'),current)
+ assert.equal(initialDevice([lost,saved,current,other],'','lost'),saved)
+ assert.equal(initialDevice([lost,other],'lost',''),other)
+ const group={id:'group',members:['saved']}
+ assert.equal(initialDevice([active,group],'saved',''),group)
+ assert.equal(initialDevice([active,{...current,player}],'','selected').id,current.id)
 })

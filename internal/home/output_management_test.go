@@ -211,7 +211,14 @@ func TestDeviceLifecycleAndBeat(t *testing.T) {
 	if !sinks["bluetooth"].active.Load() || sinks["usb"].active.Load() || sinks["builtin"].active.Load() {
 		t.Fatal("Bluetooth audition must use only the selected endpoint")
 	}
+	check("devices", deviceEdit{Action: "remove", IDs: []string{usb, ids["bluetooth"]}}, 409)
 	check("calibration", beatRequest{Stop: bt}, 200)
+	check("devices", deviceEdit{Action: "remove", IDs: []string{air}}, 200)
+	if a.room(air) != nil || strings.Contains(string(check("outputs", nil, 200)), `"id":"`+air+`"`) {
+		t.Fatal("removed device still visible")
+	}
+	check("outputs", object{"id": air, "add": true}, 409)
+	check("devices", deviceEdit{Action: "restore", IDs: []string{air}}, 200)
 	sid := start(beatRequest{Output: usb, Reference: local})
 	if !sinks["builtin"].active.Load() || !sinks["usb"].active.Load() {
 		t.Fatal("missing beat")

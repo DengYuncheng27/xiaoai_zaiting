@@ -14,7 +14,7 @@ document.addEventListener('click',()=>{
  const notice=$('#toast')
  if(notice?.classList.contains('mode-notice')&&!notice.hidden)clearToast()
 },true)
-export function toast(msg,{glyph}={}) {
+export function toast(msg,{glyph,undo}={}) {
   clearTimeout(toastTimer)
   const notice = $('#toast')
   if (sheet.open) sheet.append(notice)
@@ -22,6 +22,15 @@ export function toast(msg,{glyph}={}) {
   notice.replaceChildren()
   if(glyph)notice.insertAdjacentHTML('beforeend',icon(glyph,19))
   notice.append(document.createTextNode(msg))
+  if(undo){
+    const button=document.createElement('button')
+    button.textContent='撤销'
+    button.onclick=async()=>{
+      button.disabled=true
+      try{await undo();if(button.isConnected)clearToast()}catch(e){toast(e.message)}
+    }
+    notice.append(button)
+  }
   notice.hidden = false
   if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
     notice.getAnimations().forEach(a=>a.cancel())

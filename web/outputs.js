@@ -2,7 +2,7 @@ import {$,api,esc,panel,sheet,backPanel,toast} from './ui.js'
 import {syncSpeakers} from './account.js'
 import {icon,outputIcon} from './icons.js'
 import {outputLabel,standalone,voiceLabel} from './format.js'
-import {deviceHint,deviceState,connectionHelp} from './devices.js'
+import {deviceHint,deviceState,connectionHelp,browserOnly} from './devices.js'
 
 const beta='<em class="beta">Beta</em>'
 const fmt=n=>(n>0?'+':'')+n+' ms'
@@ -12,7 +12,7 @@ const option=d=>'<option value="'+esc(d.id)+'">'+esc(d.name)+'</option>'
 // Saved outputs can be edited for the household. The separate star is
 // personal and also works for Xiaoai speakers and this browser.
 function managedRow(d,actions,stars,action=''){
- const {rooms,group,demo}=actions.state()
+ const {rooms,group,demo,deviceChoice}=actions.state()
  const twin=d.mirror&&!d.added&&rooms.find(r=>r.id===d.mirror)
  const name=esc(twin?.name||d.name)
  const member=group?.members.includes(d.id)
@@ -22,17 +22,112 @@ function managedRow(d,actions,stars,action=''){
  const hint=member&&status==='idle'?'已加入全屋播放':status==='idle'||status==='offline'?source:deviceHint(d,demo,actions.connected())
  const description=hint+(d.offset?' · '+fmt(d.offset):'')
  const body='<span class="output-glyph">'+icon(status==='playing'?'equalizer':outputIcon(d),21)+'</span>'+
-  '<span class="output-copy"><span><bdi>'+name+'</bdi>'+(current?'<em>当前</em>':'')+'</span>'+
+  '<span class="output-copy"><span><bdi>'+name+'</bdi>'+(current?'<em>当前</em>':'')+(deviceChoice.default===d.id?'<em>默认</em>':'')+'</span>'+
   '<small class="one-line">'+esc(description)+'</small></span>'+(standalone(d)?beta:'')
  const id=esc(d.id)
- const row=d.kind?'<button class="output-row" data-id="'+id+'" title="'+name+' · '+esc(source)+'">'+body+
-  (action?'<span class="pin">'+action+'</span>':icon('right',17))+'</button>':'<div class="output-row">'+body+'</div>'
+ const row=d.kind&&action!=='取消隐藏'?'<button class="output-row" data-id="'+id+'" title="'+name+' · '+esc(source)+'">'+body+
+  (action?'<span class="pin">'+action+'</span>':'')+'</button>':'<div class="output-row">'+body+'</div>'
+ const more='<button class="device-more" data-more="'+id+'" aria-label="'+name+' · 更多操作">'+icon('more')+'</button>'
+ const show='<button class="pin" data-show="'+id+'">取消隐藏</button>'
  const star='<button class="device-star" data-favorite="'+id+'" aria-pressed="'+stars.has(d.id)+'" aria-label="常用设备 · '+name+'" title="'+(stars.has(d.id)?'取消常用':'设为常用')+'">'+icon('favorite',21)+'</button>'
- return '<div class="managed-device" data-status="'+status+'">'+row+(action?'':star)+'</div>'
+ return '<div class="managed-device" data-status="'+status+'">'+row+(action==='取消隐藏'?show:action?'':star+more)+'</div>'
 }
 
-let syncPanel
-export function syncOutputPanel(){syncPanel?.()}
+// The picker and management list share one set of actions. The selected
+// room is never used as an implicit target for an edit.
+export function deviceOptions(actions,d){
+ const state=actions.state(),admin=state.user.admin
+ const preferred=state.deviceChoice.default===d.id
+ const row=(action,glyph,label)=>'<button class="setting-row" data-device-action="'+action+'">'+icon(glyph,19)+label+'</button>'
+ panel('设备选项','<div class="device-options">'+
+  '<div class="device-caption">'+icon(outputIcon(d),22)+'<bdi>'+esc(d.name)+'</bdi></div>'+
+  row(preferred?'clear':'default','pin',preferred?'取消默认设备':'设为默认设备')+
+  '<small>打开时优先控制默认设备。没有可用的默认设备时，优先选择正在播放的音箱。'+(browserOnly(state)?'当前偏好仅保存在此浏览器。':state.guest?'免登录时，同一音乐身份的访客共用偏好。':'')+'</small>'+
+  (d.local?'':row('hide','hide','从我的列表隐藏'))+
+  (d.output?row('edit','settings','修改名称与设备设置'):admin&&!d.local?row('rename','settings','修改名称'):'')+
+  (admin&&!d.local?row('remove','trash','移除设备'):'')+
+  (!admin&&!d.local?'<small>要为全家移除设备，请在家庭设置中登录管理员账号。</small>':'')+
+  '<p class="warn" role="alert"></p></div>',()=>queueMicrotask(syncOutputPanel))
+ const root=$('.device-options',sheet)
+ root.onclick=async e=>{
+  const button=e.target.closest('[data-device-action]')
+  if(!button)return
+  const kind=button.dataset.deviceAction
+  if(kind==='remove'){confirmRemoval(actions,[d],root);return}
+  if(kind==='rename'){renameSpeaker(actions,d,root);return}
+  if(kind==='edit'){
+   backPanel()
+   const describe=deviceEditor(actions,{...d,kind:d.output,online:!d.offline},()=>{
+    syncQuickEditor=null
+    queueMicrotask(syncOutputPanel)
+   })
+   syncQuickEditor=()=>describe(actions.state().rooms.map(r=>({id:r.id,online:!r.offline})))
+   return
+  }
+  for(const b of root.querySelectorAll('button'))b.disabled=true
+  try{
+   await actions.devices(kind,[d.id])
+   if(root.isConnected)backPanel()
+   if(kind==='hide')toast('已隐藏「'+d.name+'」',{undo:()=>actions.devices('show',[d.id])})
+   else toast(kind==='clear'?'已取消默认设备':'下次打开将优先控制「'+d.name+'」')
+  }catch(err){
+   $('.warn',root).textContent=err.message
+   for(const b of root.querySelectorAll('button'))b.disabled=false
+  }
+ }
+}
+
+function renameSpeaker(actions,d,parent){
+ panel('修改名称','<form id="rename-device"><label class="output-field">设备名称<input required name="alias" maxlength="40" value="'+esc(d.name)+'"></label>'+
+  '<small>仅修改在听里全家看到的名称，小米账号中的名称保持不变。</small><p class="warn" role="alert"></p><button class="primary">保存</button></form>')
+ const form=$('#rename-device',sheet)
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  const submit=$('.primary',form)
+  submit.disabled=true
+  try{
+   await actions.devices('rename',[d.id],form.elements.alias.value)
+   if(form.isConnected)backPanel()
+   if(parent.isConnected)backPanel()
+   toast('名称已保存')
+  }catch(err){$('.warn',form).textContent=err.message;submit.disabled=false}
+ }
+}
+
+function batchRemoval(actions,devices){
+ panel('批量管理','<form id="batch-devices"><small>选择要从全家设备列表中移除的设备。</small>'+
+  devices.map(d=>'<label class="setting-row"><input type="checkbox" value="'+esc(d.id)+'">'+icon(outputIcon(d),19)+'<bdi>'+esc(d.name)+'</bdi></label>').join('')+
+  '<button class="primary remove-devices" disabled>移除所选设备</button></form>',()=>queueMicrotask(syncOutputPanel))
+ const form=$('#batch-devices',sheet),submit=$('.primary',form)
+ const selected=()=>[...form.querySelectorAll('input:checked')].map(b=>devices.find(d=>d.id===b.value))
+ form.onchange=()=>{
+  const n=selected().length
+  submit.disabled=!n
+  submit.textContent=n?'移除所选设备（'+n+'）':'移除所选设备'
+ }
+ form.onsubmit=e=>{e.preventDefault();confirmRemoval(actions,selected(),form)}
+}
+
+function confirmRemoval(actions,devices,parent){
+ const title=devices.length===1?'移除设备？':'移除这 '+devices.length+' 台设备？'
+ panel(title,'<div id="confirm-removal"><bdi>'+devices.map(d=>esc(d.name)).join('、')+'</bdi>'+
+  '<p>移除后，所有家庭成员都无法在在听中使用所选设备。不会解绑账号或重置音箱。管理员可在「设备管理」中恢复。</p>'+
+  '<p class="warn" role="alert"></p><div class="group-buttons"><button class="soft">取消</button><button class="primary remove-devices">确认移除</button></div></div>')
+ const root=$('#confirm-removal',sheet),submit=$('.primary',root)
+ $('.soft',root).onclick=backPanel
+ submit.onclick=async()=>{
+  submit.disabled=true
+  try{
+   await actions.devices('remove',devices.map(d=>d.id))
+   if(root.isConnected)backPanel()
+   if(parent.isConnected)backPanel()
+   toast('已移除 '+devices.length+' 台设备，可在设备管理中恢复')
+  }catch(err){$('.warn',root).textContent=err.message;submit.disabled=false}
+ }
+}
+
+let syncPanel,syncQuickEditor
+export function syncOutputPanel(){syncPanel?.();syncQuickEditor?.()}
 export function outputPanel(actions){
  const abort=new AbortController()
  const {mi,demo,outputManagement:manage}=actions.state(),favorites=actions.favorites()
@@ -43,9 +138,9 @@ export function outputPanel(actions){
   '<button data-filter="all" aria-pressed="true">全部</button><button data-filter="bluetooth" aria-pressed="false">'+icon('bluetooth',17)+'蓝牙</button></div>'+
   sync+'<button class="soft" data-pair>'+icon('add',16)+'手动添加</button></div>'+
   '<small class="bluetooth-help" hidden>在运行接收端的电脑上连接蓝牙音箱，无需和服务器配对。点「添加」后，家人也能选用这台音箱。</small>':'')+
-  (manage?'':sync)+'<small class="favorite-help">'+icon('favorite',16)+'点星号设为常用。不同成员和浏览器分开保存。</small>'+
+  (manage?'':sync)+'<small class="favorite-help">'+icon('favorite',16)+'星标方便查找。点「⋯」设为默认或隐藏设备。</small>'+
   '<p class="warn" role="alert"></p><div class="output-list"></div>'+
-  (manage?'<small class="output-help">在电脑连接 USB 或蓝牙音箱后，等它出现在「新发现」中。添加、改名和隐藏会影响全家。AirPlay 和 DLNA 仅支持单独播放。</small>':'')+'</div>',()=>{
+  (manage?'<small class="output-help">在电脑连接 USB 或蓝牙音箱后，等它出现在「新发现」中。添加、改名和移除会影响全家。AirPlay 和 DLNA 仅支持单独播放。</small>':'')+'</div>',()=>{
    syncPanel=null
    clearInterval(timer)
    abort.abort()
@@ -67,22 +162,28 @@ export function outputPanel(actions){
  }
  function draw(){
   if(!root.isConnected||busy)return
-  const {rooms}=actions.state()
+  const {rooms,deviceChoice,removedDevices,user}=actions.state()
   const stars=favorites.read()
   const catalog=bluetooth?(rows||[]).filter(d=>d.bus==='bluetooth'):(rows||[])
-  const known=catalog.filter(d=>d.added&&!d.hidden).map(d=>({...d,output:d.kind,offline:!d.online,player:rooms.find(r=>r.id===d.id)?.player}))
+  const known=catalog.filter(d=>d.added&&!d.hidden&&!removedDevices?.[d.id]&&rooms.some(r=>r.id===d.id)).map(d=>({...d,output:d.kind,offline:!d.online,player:rooms.find(r=>r.id===d.id)?.player}))
   const devices=bluetooth?known:[...rooms.filter(d=>!d.output||!rows),...known,actions.local()]
   const nearby=catalog.filter(d=>!d.added)
   const hidden=catalog.filter(d=>d.hidden)
+  const visible=devices.filter(d=>!deviceChoice.hidden?.includes(d.id))
+  const personal=devices.filter(d=>deviceChoice.hidden?.includes(d.id))
+  const removed=bluetooth?[]:Object.entries(removedDevices||{})
+  const restore=removed.map(([id,name])=>'<button class="setting-row" data-restore="'+esc(id)+'"><bdi>'+esc(name)+'</bdi><span class="pin">恢复</span></button>').join('')
+  const batch=user.admin&&devices.filter(d=>!d.local).length>1?'<button class="text" data-batch>批量管理</button>':''
   const entries=(items,action)=>items.map(d=>managedRow(d,actions,stars,action)).join('')
   const section=(title,items,action='')=>!items.length?'':'<section><h3>'+title+'<span>'+items.length+'</span></h3>'+entries(items,action)+'</section>'
   const expanded=showNew??!known.length
   const discover=nearby.length?'<button class="open-discovery" data-discover aria-expanded="'+expanded+'" aria-controls="new-outputs">'+
    icon('add',18)+'新发现 '+nearby.length+' 台'+icon('down',16)+'</button><div id="new-outputs"'+(expanded?'':' hidden')+'>'+entries(nearby,'添加')+'</div>':''
   const adjust=known.some(d=>!standalone(d))?'<button class="open-calibration" data-calibrate>'+icon('pulse',18)+'延迟校准'+beta+'</button>':''
-  const html=(discover||adjust?'<div class="output-shortcuts">'+discover+adjust+'</div>':'')+
-   section('播放设备',devices.filter(d=>!d.offline))+section('已离线',devices.filter(d=>d.offline))+
-   section('已隐藏',hidden,'恢复')+
+  const html=(discover||adjust||batch?'<div class="output-shortcuts">'+batch+discover+adjust+'</div>':'')+
+   section('播放设备',visible.filter(d=>!d.offline))+section('已离线',visible.filter(d=>d.offline))+
+   section('我隐藏的设备',personal,'取消隐藏')+
+   (restore||hidden.length?'<section><h3>已移除的设备<span>'+(removed.length+hidden.length)+'</span></h3>'+restore+entries(hidden,'恢复')+'</section>':'')+
    (bluetooth&&rows&&!catalog.length?'<p class="output-empty">暂未发现蓝牙音频设备。<br>请确认音箱出现在电脑的声音输出列表里。<br>首次接入电脑，请点「手动添加」。<br>这里会自动刷新。</p>':'')+
    (manage&&!rows&&!warning.textContent?'<p class="group-wait"><span class="spin"></span>正在查找设备…</p>':'')
   if(lastHTML===html)return
@@ -115,6 +216,30 @@ export function outputPanel(actions){
   if(discover){
    showNew=discover.getAttribute('aria-expanded')!=='true'
    draw()
+   return
+  }
+  const button=e.target.closest('button')
+  if(!button)return
+  const {more,restore,show}=button.dataset
+  const devices=actions.state().rooms
+  if(button.hasAttribute('data-batch')){
+   batchRemoval(actions,devices.filter(d=>!bluetooth||d.bus==='bluetooth'))
+   return
+  }
+  if(more){
+   const target=more==='local'?actions.local():devices.find(d=>d.id===more)
+   if(target)deviceOptions(actions,target)
+   else toast('设备列表已变化，请重新选择')
+   return
+  }
+  if(restore||show){
+   busy=true
+   button.disabled=true
+   try{
+    await actions.devices(restore?'restore':'show',[restore||show])
+    toast(restore?'已恢复，设备可用时会出现在列表中':'已取消隐藏')
+   }catch(err){toast(err.message)}
+   finally{busy=false;button.disabled=false;draw();if(manage)refresh()}
    return
   }
   const star=e.target.closest('[data-favorite]')
@@ -207,8 +332,8 @@ function deviceEditor(actions,d,refresh){
   '<div class="output-actions"><button type="button" data-test class="soft" '+(!d.online?'disabled':'')+'>试听短拍</button>'+
   (!standalone(d)?'<button type="button" class="soft" data-calibrate>延迟校准</button>':'')+'</div>'+
   (standalone(d)?'<small>此连接仅支持单独播放，启动和切歌可能需要几秒。</small>':'')+
-  '<small>改名和隐藏对全家生效。仅想从自己的常用列表移除，请返回上一页取消星标。</small>'+
-  '<p class="warn" role="alert"></p><div class="group-buttons"><button class="text" type="button" data-hide>隐藏设备</button><button class="primary">保存</button></div></form>',
+  '<small>修改名称对全家生效。</small>'+
+  '<p class="warn" role="alert"></p><div class="group-buttons"><button class="primary">保存</button></div></form>',
   ()=>{test.close();refresh()})
  const form=$('#edit-output',sheet)
  const warning=$('.warn',form)
@@ -222,14 +347,13 @@ function deviceEditor(actions,d,refresh){
    await test.stop()
    await actions.edit({id:d.id,...edit})
    if(form.isConnected)backPanel()
-   toast(edit.hidden?'已隐藏，可以在设备管理中恢复':'名称已保存')
+   toast('名称已保存')
   }catch(e){warning.textContent=e.message}
   finally{
    for(const b of form.querySelectorAll('button'))b.disabled=false
    listen.disabled=!d.online
   }
  }
- $('[data-hide]',form).onclick=()=>apply({hidden:true})
  form.onsubmit=e=>{e.preventDefault();apply({alias:form.elements.alias.value})}
  const status=$('.output-status',form)
  function describe(){
